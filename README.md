@@ -35,6 +35,16 @@
 <table>
 <tr>
 <td align="center" width="50%" valign="top">
+<img src="docs/screenshots/rain.jpg" alt="The patrol car on the mountain road in the rain at dusk, siren on" width="460"><br>
+Rain on the windscreen, fog on the mountain, the siren on.
+</td>
+<td align="center" width="50%" valign="top">
+<img src="docs/screenshots/build.jpg" alt="The works requisition over the post's grid of rooms" width="460"><br>
+Build the post room by room from the works requisition.
+</td>
+</tr>
+<tr>
+<td align="center" width="50%" valign="top">
 <img src="docs/screenshots/tow.jpg" alt="The tow pickup lifting a wrecked car by the front" width="460"><br>
 Hook the cable, wind it in, lift the forks and tow it to the pound.
 </td>
