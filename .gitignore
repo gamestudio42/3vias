@@ -1,0 +1,13 @@
+node_modules/
+dist/
+coverage/
+test-results/
+.vite/
+*.local
+.DS_Store
+Thumbs.db
+/release/
+
+# Other tools' folders, local only.
+.claude-tmp-*
+.obsidian/

@@ -1,0 +1,1 @@
+{ const [i, d, frames] = __ARG__, T = window.__tresvias, K = T.track; const p = K.offset(i, K.layout.home(i, d)); T.player.place(p.x, p.z, K.heading(i) + (d > 0 ? 0 : Math.PI)); T.player.trackIndex = i; T.view.settle(T.player.heading); T.stream.update(p.x, p.z, true); T.pump(frames ?? 60, 1 / 60, false); T.pump(4, 1 / 60); window.result = 1; window.done = true; }

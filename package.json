@@ -1,0 +1,26 @@
+{
+  "name": "tres-vias",
+  "private": true,
+  "version": "0.1.0-alpha",
+  "license": "AGPL-3.0-or-later",
+  "type": "module",
+  "packageManager": "pnpm@10.27.0",
+  "engines": {
+    "node": ">=22",
+    "pnpm": ">=10"
+  },
+  "scripts": {
+    "dev": "pnpm --filter @tres-vias/game dev",
+    "build": "pnpm --filter @tres-vias/game build",
+    "preview": "pnpm --filter @tres-vias/game preview",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "format": "prettier --write .",
+    "check": "pnpm typecheck && pnpm build",
+    "alpha": "node tools/release/alpha.mjs"
+  },
+  "devDependencies": {
+    "prettier": "^3.10.2",
+    "typescript": "^5.9.3"
+  },
+  "description": "Três Vias: run a highway patrol post in 1990s Brazil, in the browser."
+}

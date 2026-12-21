@@ -1,0 +1,375 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Três Vias</title>
+    <link rel="icon" type="image/png" sizes="32x32" href="./favicon.png" />
+    <link rel="icon" type="image/png" sizes="64x64" href="./favicon-64.png" />
+    <link rel="apple-touch-icon" href="./apple-touch-icon.png" />
+    <style>
+      :root {
+        color-scheme: dark;
+        --paper: #e9e3d2;
+        --accent: #d8b23a;
+        --warn: #e0705a;
+      }
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        overflow: hidden;
+        background: #9aa59a;
+        font-family: 'Courier New', ui-monospace, Consolas, monospace;
+      }
+      #view {
+        display: block;
+        width: 100vw;
+        height: 100vh;
+        /* The low internal resolution, enlarged pixel for pixel (the PS1 look). */
+        image-rendering: pixelated;
+      }
+      /* What needs the player now (warnings, what a key does here), just above the dash. */
+      #hud {
+        position: fixed;
+        left: 14px;
+        bottom: 140px;
+        padding: 4px 10px;
+        background: rgb(30 28 24 / 82%);
+        border: 2px solid #5a4e3a;
+        color: var(--paper);
+        font-size: 13px;
+        line-height: 1.6;
+        white-space: pre;
+        pointer-events: none;
+        user-select: none;
+      }
+      #hud:empty {
+        display: none;
+      }
+      /* Rain on the windscreen and the wiper, over the road. */
+      #glass {
+        position: fixed;
+        inset: 0;
+        width: 100vw;
+        height: 100vh;
+        pointer-events: none;
+      }
+      /* The radio speaking: a speech balloon over the radio on the dash. */
+      #balloon {
+        position: fixed;
+        bottom: 140px;
+        max-width: min(420px, 46vw);
+        padding: 8px 12px;
+        background: #f4f1e8;
+        border: 2px solid #1a1814;
+        border-radius: 10px;
+        color: #1a1814;
+        font-size: 14px;
+        line-height: 1.45;
+        white-space: pre-wrap;
+        pointer-events: none;
+        transform: translateX(-70%);
+        box-shadow: 3px 3px 0 rgb(0 0 0 / 35%);
+      }
+      #balloon:empty {
+        display: none;
+      }
+      #balloon::after {
+        content: '';
+        position: absolute;
+        bottom: -12px;
+        left: 70%;
+        border: 10px solid transparent;
+        border-top-color: #1a1814;
+        border-bottom: 0;
+      }
+      #balloon .call {
+        display: block;
+        color: #b0201a;
+        font-weight: bold;
+      }
+      #balloon .who {
+        color: #22305a;
+        font-weight: bold;
+      }
+      /* F1: every key, over the road until pressed again. */
+      #build {
+        display: none;
+        position: fixed;
+        top: 14px;
+        left: 14px;
+        padding: 10px 14px;
+        background: rgb(30 28 24 / 92%);
+        border: 2px solid #5a4e3a;
+        color: #d8d2c4;
+        font-size: 13px;
+        line-height: 1.6;
+        white-space: pre;
+        pointer-events: none;
+      }
+      #keys {
+        display: none;
+        position: fixed;
+        top: 14px;
+        left: 50%;
+        transform: translateX(-50%);
+        padding: 10px 14px;
+        background: rgb(30 28 24 / 92%);
+        border: 2px solid #5a4e3a;
+        color: #d8d2c4;
+        font-size: 13px;
+        line-height: 1.7;
+        white-space: pre;
+        pointer-events: none;
+      }
+      #keys.open {
+        display: block;
+      }
+      #hud .title {
+        color: var(--accent);
+        letter-spacing: 0.14em;
+        font-weight: bold;
+      }
+      #hud .dim {
+        color: #a7a196;
+      }
+      #hud .warn {
+        color: var(--warn);
+      }
+      /* The dashboard: the patrol's 1990s dash in 3D, along the bottom of the screen. */
+      #dash {
+        position: fixed;
+        left: 0;
+        bottom: 0;
+        width: 100vw;
+        height: 130px;
+      }
+      #radiomenu {
+        display: none;
+        position: fixed;
+        flex-direction: column;
+        gap: 3px;
+        padding: 5px;
+        background: #22211f;
+        border: 2px solid #0c0b0a;
+        transform: translateX(-50%);
+      }
+      #radiomenu.open {
+        display: flex;
+      }
+      #radiomenu button {
+        font: inherit;
+        font-size: 12px;
+        padding: 4px 14px;
+        color: #d8d2c4;
+        background: #34322e;
+        border: 1px solid #0c0b0a;
+        text-align: left;
+        cursor: pointer;
+      }
+      #radiomenu button:hover {
+        filter: brightness(1.35);
+      }
+      /* The papers of a stopped driver: paper documents and the ticket, over the road. */
+      #papers {
+        display: none;
+        position: fixed;
+        left: 50%;
+        top: 50%;
+        transform: translate(-50%, -50%);
+        width: min(760px, 94vw);
+        padding: 12px 14px;
+        background: rgb(30 28 24 / 94%);
+        border: 2px solid #5a4e3a;
+        color: var(--paper);
+        font-size: 13px;
+      }
+      #papers .say {
+        margin-bottom: 10px;
+        font-style: italic;
+        color: #f2d24a;
+      }
+      #papers .docs {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 10px;
+      }
+      #papers .doc {
+        flex: 1 1 150px;
+        padding: 6px 8px;
+        background: #e8dcc0;
+        color: #2a241a;
+        border: 1px solid #8a7a5a;
+        transform: rotate(-0.6deg);
+      }
+      #papers .doc:nth-child(2) {
+        background: #d8e0c8;
+        transform: rotate(0.5deg);
+      }
+      #papers .doc.seen {
+        background: #3a352b;
+        color: var(--paper);
+        transform: none;
+      }
+      #papers .doc.missing {
+        background: transparent;
+        color: var(--paper);
+        border-style: dashed;
+      }
+      #papers h4 {
+        margin: 0 0 4px;
+        font-size: 11px;
+        letter-spacing: 0.08em;
+      }
+      #papers p {
+        margin: 2px 0;
+      }
+      #papers .auto {
+        margin-top: 10px;
+        padding: 6px 8px;
+        background: #f0e6e6;
+        color: #2a1a1a;
+        border: 1px solid #a07070;
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 2px 10px;
+      }
+      #papers .auto h4 {
+        grid-column: 1 / -1;
+      }
+      #papers .measures {
+        grid-column: 1 / -1;
+        display: flex;
+        gap: 16px;
+        margin-top: 4px;
+        padding-top: 4px;
+        border-top: 1px dashed #a07070;
+        font-weight: bold;
+      }
+      #papers .breath .reading {
+        font-size: 1.3em;
+        font-weight: bold;
+      }
+      #papers .breath .reading.over {
+        color: #c0281e;
+      }
+      #papers .buttons {
+        margin-top: 10px;
+        display: flex;
+        gap: 8px;
+      }
+      #papers button {
+        font: inherit;
+        padding: 4px 10px;
+        background: #4a4234;
+        color: var(--paper);
+        border: 1px solid #8a7a5a;
+        cursor: pointer;
+      }
+      #papers button.bribe {
+        margin-left: auto;
+        background: #5a3a2a;
+      }
+      #labels {
+        position: fixed;
+        inset: 0;
+        pointer-events: none;
+        overflow: hidden;
+      }
+      /* A casualty's call for help, over them on the road. */
+      .shout {
+        position: absolute;
+        transform: translate(-50%, -100%);
+        padding: 1px 5px;
+        background: rgb(30 28 24 / 82%);
+        border: 2px solid #c23b2e;
+        color: #f4e8d0;
+        font-size: 12px;
+        font-weight: bold;
+        letter-spacing: 0.08em;
+        display: none;
+      }
+      /* The region's road map, unfolded over the road (TAB). */
+      #map {
+        display: none;
+        position: fixed;
+        left: 50%;
+        top: 46%;
+        transform: translate(-50%, -50%) rotate(-0.8deg);
+        border: 6px solid #efe6c8;
+        box-shadow: 0 8px 30px rgb(0 0 0 / 60%);
+        pointer-events: none;
+      }
+      #map canvas {
+        display: block;
+      }
+      #map canvas + canvas {
+        position: absolute;
+        inset: 0;
+      }
+      /* The road sign just ahead, legible. */
+      #board {
+        display: none;
+        position: fixed;
+        top: 14px;
+        right: 14px;
+        min-width: 210px;
+        padding: 8px 14px;
+        border: 3px solid #f4f1e6;
+        outline: 2px solid #1a1a1a;
+        color: #fff;
+        font: bold 18px Arial, sans-serif;
+        pointer-events: none;
+      }
+      #board.green {
+        background: #1d6b3a;
+      }
+      #board.blue {
+        background: #1f4d94;
+      }
+      #board h4 {
+        margin: 0 0 4px;
+        text-align: center;
+        font-size: 15px;
+        color: #f4d34a;
+      }
+      #board p {
+        display: flex;
+        gap: 10px;
+        margin: 3px 0;
+      }
+      #board i {
+        font-style: normal;
+      }
+      #board i:empty {
+        display: none;
+      }
+      #board b {
+        flex: 1;
+      }
+    </style>
+  </head>
+  <body>
+    <canvas id="view"></canvas>
+    <canvas id="glass"></canvas>
+    <div id="hud"></div>
+    <div id="balloon"></div>
+    <div id="keys"></div>
+    <div id="build"></div>
+    <canvas id="dash"></canvas>
+    <div id="radiomenu">
+      <button data-call="answer" style="display: none">Atender chamado</button>
+      <button data-call="ambulance">Ambulância</button>
+      <button data-call="tow">Guincho</button>
+      <button data-call="closure">Interditar a pista</button>
+      <button data-call="blitz">Montar blitz</button>
+      <button data-call="close">Fechar</button>
+    </div>
+    <div id="board"></div>
+    <div id="map"><canvas></canvas><canvas></canvas></div>
+    <div id="labels"></div>
+    <div id="papers"></div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

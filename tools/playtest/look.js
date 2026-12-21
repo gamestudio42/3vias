@@ -1,0 +1,2 @@
+{ const [i, side, out, frames] = __ARG__, T = window.__tresvias, K = T.track; const at = typeof i === 'string' ? K.meets.find((m) => m.name === i).main : i;
+  const p = K.offset(at, side * (K.layout.edge(at, side) + out)); T.player.place(p.x, p.z, K.heading(at)); T.player.trackIndex = at; T.stream.update(p.x, p.z, true); T.pump(frames ?? 300, 1 / 60, false); T.pump(30, 1 / 60); window.result = T.renderer.info.render; window.done = true; }

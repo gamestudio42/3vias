@@ -1,0 +1,891 @@
+import * as THREE from 'three';
+import { flatMaterial, onLand, ps1Material } from '../render/ps1';
+import type { Track } from '../world/track';
+
+/**
+ * The post's own ground, behind its building: a grid of 2 m squares where the player builds
+ * (GDD, "A base: posto rodoviário"; owner, 21/12: as in Evil Genius). A room is drawn by
+ * dragging a rectangle of the kind chosen; corridors join them; doors are cut into walls; and
+ * each room only works with the equipment bought for it (bunks to sleep, a stove to eat, a gun
+ * rack for each long gun...). Walls stop the officer on foot. Nothing is kept between games yet.
+ */
+export type RoomKind = 'alojamento' | 'refeitorio' | 'armas' | 'tiro' | 'patio' | 'garagem' | 'oficina' | 'bomba';
+export type Zone = RoomKind | 'corredor';
+
+interface ZoneSpec {
+  name: string;
+  /** The smallest rectangle, in squares along the road and away from it (either way round). */
+  min: [number, number];
+  /** Thousands of cruzeiros per 2 m square. */
+  perCell: number;
+  floor: string;
+  what: string;
+  /** 'a' for a feminine name: "construída". */
+  ending: 'o' | 'a';
+  /** Walls all round, walls with an open front for cars, a fence, or nothing. */
+  shell: 'room' | 'open' | 'fence' | 'none';
+}
+
+export const ZONES: Record<Zone, ZoneSpec> = {
+  alojamento: { name: 'Alojamento', min: [2, 3], perCell: 12, floor: '#8a8478', what: 'a equipe dorme no posto', ending: 'o', shell: 'room' },
+  refeitorio: { name: 'Refeitório', min: [3, 3], perCell: 10, floor: '#9a9080', what: 'refeições: moral da equipe', ending: 'o', shell: 'room' },
+  armas: { name: 'Sala de armas', min: [2, 2], perCell: 14, floor: '#6e6a62', what: 'armeiro e armas longas', ending: 'a', shell: 'room' },
+  tiro: { name: 'Galeria de tiro', min: [2, 6], perCell: 8, floor: '#5a5650', what: 'raias com alvo, para treinar', ending: 'a', shell: 'room' },
+  patio: { name: 'Pátio de apreensão', min: [3, 4], perCell: 4, floor: '#8f8a80', what: 'o guincho deixa aqui o que recolhe', ending: 'o', shell: 'fence' },
+  garagem: { name: 'Garagem', min: [3, 4], perCell: 8, floor: '#8a8a86', what: 'viaturas reserva', ending: 'a', shell: 'open' },
+  oficina: { name: 'Oficina', min: [3, 4], perCell: 10, floor: '#6e6a62', what: 'o mecânico conserta a viatura', ending: 'a', shell: 'open' },
+  bomba: { name: 'Bomba de combustível', min: [2, 2], perCell: 25, floor: '#7a7a76', what: 'abastece a viatura no posto', ending: 'a', shell: 'none' },
+  corredor: { name: 'Corredor', min: [1, 1], perCell: 3, floor: '#b4ad9c', what: 'liga os cômodos; porta em cada parede', ending: 'o', shell: 'room' },
+};
+/** Kept for the post panel: the rooms, in the order the catalogue lists them. */
+export const ROOMS = ZONES;
+export const ORDER: RoomKind[] = ['alojamento', 'refeitorio', 'armas', 'tiro', 'patio', 'garagem', 'oficina', 'bomba'];
+export const ZONE_ORDER: Zone[] = ['corredor', ...ORDER];
+
+export type ItemKind =
+  | 'beliche'
+  | 'armario'
+  | 'mesa'
+  | 'fogao'
+  | 'geladeira'
+  | 'balcao'
+  | 'rackEscopeta'
+  | 'rackSubmetralhadora'
+  | 'rackFuzil'
+  | 'raia'
+  | 'vagaReserva'
+  | 'elevador'
+  | 'bancada';
+
+interface ItemSpec {
+  name: string;
+  room: RoomKind;
+  /** Squares along and out, before turning. */
+  w: number;
+  d: number;
+  cost: number;
+  what: string;
+}
+
+export const ITEMS: Record<ItemKind, ItemSpec> = {
+  beliche: { name: 'Beliche', room: 'alojamento', w: 1, d: 1, cost: 20, what: 'duas camas; sem cama ninguém dorme' },
+  armario: { name: 'Armário pessoal', room: 'alojamento', w: 1, d: 1, cost: 10, what: 'a equipe guarda as coisas: +moral' },
+  mesa: { name: 'Mesa com bancos', room: 'refeitorio', w: 2, d: 2, cost: 20, what: 'quatro lugares; sem mesa o moral cai' },
+  fogao: { name: 'Fogão e balcão', room: 'refeitorio', w: 1, d: 1, cost: 35, what: 'sem fogão não sai refeição' },
+  geladeira: { name: 'Geladeira', room: 'refeitorio', w: 1, d: 1, cost: 25, what: 'refeição melhor: +moral' },
+  balcao: { name: 'Balcão do armeiro', room: 'armas', w: 2, d: 1, cost: 20, what: 'sem armeiro ninguém assina arma' },
+  rackEscopeta: { name: 'Armário de escopetas', room: 'armas', w: 1, d: 1, cost: 40, what: 'libera a escopeta (2)' },
+  rackSubmetralhadora: { name: 'Armário de submetralhadoras', room: 'armas', w: 1, d: 1, cost: 60, what: 'libera a submetralhadora (3)' },
+  rackFuzil: { name: 'Armário de fuzis FAL', room: 'armas', w: 1, d: 1, cost: 90, what: 'libera o FAL (4)' },
+  raia: { name: 'Raia com alvo', room: 'tiro', w: 1, d: 6, cost: 25, what: 'uma raia de tiro, alvo no fundo' },
+  vagaReserva: { name: 'Viatura reserva', room: 'garagem', w: 2, d: 3, cost: 120, what: 'uma viatura para quem bater a sua' },
+  elevador: { name: 'Elevador', room: 'oficina', w: 2, d: 3, cost: 80, what: 'pare a viatura em cima: o mecânico conserta' },
+  bancada: { name: 'Bancada de ferramentas', room: 'oficina', w: 2, d: 1, cost: 25, what: 'conserto na metade do tempo' },
+};
+export const ITEM_ORDER: ItemKind[] = ['beliche', 'armario', 'mesa', 'fogao', 'geladeira', 'balcao', 'rackEscopeta', 'rackSubmetralhadora', 'rackFuzil', 'raia', 'vagaReserva', 'elevador', 'bancada'];
+export const DOOR_COST = 8;
+
+const CELL = 2;
+const COLUMNS = 24;
+const ROWS = 12;
+/** The grid starts this far out from the road's edge (the building ends at 28.5). */
+const FROM_EDGE = 31;
+const WALL = 2.8;
+/** Half the lot along the road, m. */
+const HALF = (COLUMNS * CELL) / 2;
+
+interface Item {
+  kind: ItemKind;
+  i: number;
+  j: number;
+  w: number;
+  d: number;
+  /** The reserve car standing on its bay, until a patrol takes it. */
+  car: THREE.Object3D | null;
+  /** The range lane's target. */
+  target: { x: number; z: number } | null;
+}
+
+interface Room {
+  kind: Zone;
+  /** First square along and out, and the squares it takes each way. */
+  i: number;
+  j: number;
+  along: number;
+  out: number;
+  items: Item[];
+  /** The pound's bays, filled in order, and what stands in them. */
+  bays: { x: number; z: number }[];
+  parked: THREE.Object3D[];
+  roof: THREE.Mesh | null;
+}
+
+export type Tool = 'room' | 'door' | 'item';
+
+export interface PostSave {
+  budget: number;
+  rooms: { kind: Zone; i: number; j: number; along: number; out: number; impounded: number; items: { kind: ItemKind; i: number; j: number; turned: boolean; car: boolean }[] }[];
+  doors: string[];
+}
+
+export class Base {
+  rooms: Room[] = [];
+  /** Wall edges opened as doors: "a<i>,<j>" between (i-1, j) and (i, j); "o<i>,<j>" between (i, j-1) and (i, j). */
+  doors = new Set<string>();
+  /** Thousands of cruzeiros. */
+  budget = 600;
+  building = false;
+  tool: Tool = 'room';
+  choice: Zone = 'alojamento';
+  item: ItemKind = 'beliche';
+  turned = false;
+  private readonly origin: { x: number; z: number };
+  private readonly along: { x: number; z: number };
+  private readonly out: { x: number; z: number };
+  private readonly heading: number;
+  private readonly grid: THREE.LineSegments;
+  private readonly ghost: THREE.Mesh;
+  private readonly ghostMaterial = onLand(new THREE.MeshBasicMaterial({ color: '#4ad66d', transparent: true, opacity: 0.35, depthWrite: false }));
+  private readonly root = new THREE.Group();
+  /** Where a drag started, in squares. */
+  private start: { i: number; j: number } | null = null;
+  private hover: { i: number; j: number } | null = null;
+  private edge: string | null = null;
+
+  /** The post's own pumps, as the refuelling asks for them. */
+  readonly pumpSpots: { x: number; z: number; alive?: boolean }[] = [];
+  /** Builds a patrol car for the garage. */
+  patrol: (() => THREE.Object3D) | null = null;
+
+  constructor(
+    private readonly scene: THREE.Scene,
+    track: Track,
+    metre: number,
+    side: 1 | -1,
+  ) {
+    const edge = track.layout.edge(metre, side);
+    const o = track.offset(metre, side * edge);
+    const n = track.offset(metre, side * (edge + 1));
+    this.origin = { x: o.x, z: o.z };
+    this.out = { x: n.x - o.x, z: n.z - o.z };
+    this.along = { x: track.tx(metre), z: track.tz(metre) };
+    this.heading = track.heading(metre);
+    // The grid, shown while building.
+    const lines: number[] = [];
+    for (let i = 0; i <= COLUMNS; i += 1) lines.push(...this.point(i * CELL - HALF, FROM_EDGE, 0.05), ...this.point(i * CELL - HALF, FROM_EDGE + ROWS * CELL, 0.05));
+    for (let j = 0; j <= ROWS; j += 1) lines.push(...this.point(-HALF, FROM_EDGE + j * CELL, 0.05), ...this.point(HALF, FROM_EDGE + j * CELL, 0.05));
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(lines, 3));
+    this.grid = new THREE.LineSegments(geometry, onLand(new THREE.LineBasicMaterial({ color: '#f2efe6', transparent: true, opacity: 0.45 })));
+    this.grid.visible = false;
+    scene.add(this.grid);
+    this.ghost = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), this.ghostMaterial);
+    this.ghost.visible = false;
+    scene.add(this.ghost);
+    scene.add(this.root);
+    // The bare lot: packed earth.
+    const lot = new THREE.Mesh(new THREE.PlaneGeometry(ROWS * CELL + 2, COLUMNS * CELL + 2).rotateX(-Math.PI / 2), flatMaterial('#8d7d5e'));
+    const middle = this.point(0, FROM_EDGE + (ROWS * CELL) / 2, 0.012);
+    lot.position.set(middle[0]!, middle[1]!, middle[2]!);
+    lot.rotation.y = this.heading;
+    lot.renderOrder = -10 + 1.2;
+    scene.add(lot);
+  }
+
+  /** A spot `along` metres down the road and `out` metres from its edge, as [x, y, z]. */
+  private point(along: number, out: number, y: number): number[] {
+    return [this.origin.x + this.along.x * along + this.out.x * out, y, this.origin.z + this.along.z * along + this.out.z * out];
+  }
+
+  /** The middle of square (i, j), or of a span of them. */
+  private cellPoint(i: number, j: number): { x: number; z: number } {
+    const [x, , z] = this.point(i * CELL - HALF, FROM_EDGE + j * CELL, 0);
+    return { x: x!, z: z! };
+  }
+
+  /** Where the camera looks while building: the middle of the lot. */
+  get centre(): THREE.Vector3 {
+    const [x, , z] = this.point(0, FROM_EDGE + (ROWS * CELL) / 2, 0);
+    return new THREE.Vector3(x, 0, z);
+  }
+
+  /** Close enough to the post to build there. */
+  near(x: number, z: number): boolean {
+    const c = this.centre;
+    return Math.hypot(c.x - x, c.z - z) < 70;
+  }
+
+  private local(x: number, z: number): { along: number; out: number } {
+    const dx = x - this.origin.x;
+    const dz = z - this.origin.z;
+    return { along: dx * this.along.x + dz * this.along.z, out: dx * this.out.x + dz * this.out.z };
+  }
+
+  /** The square a spot is on (may be off the grid). */
+  private cellOf(x: number, z: number): { i: number; j: number } {
+    const { along, out } = this.local(x, z);
+    return { i: Math.floor((along + HALF) / CELL), j: Math.floor((out - FROM_EDGE) / CELL) };
+  }
+
+  private roomOn(i: number, j: number): Room | null {
+    return this.rooms.find((room) => i >= room.i && i < room.i + room.along && j >= room.j && j < room.j + room.out) ?? null;
+  }
+
+  private roomAt(x: number, z: number): Room | null {
+    const { i, j } = this.cellOf(x, z);
+    return this.roomOn(i, j);
+  }
+
+  // --- what the game asks of the post
+
+  /** A room of this kind that works: walled rooms need a door. */
+  private works(room: Room): boolean {
+    return ZONES[room.kind].shell !== 'room' || room.kind === 'corredor' || this.doorsOf(room) > 0;
+  }
+
+  private doorsOf(room: Room): number {
+    let count = 0;
+    for (const key of this.doors) {
+      const [a, b] = this.sides(key);
+      if (a === room || b === room) count += 1;
+    }
+    return count;
+  }
+
+  /** How many of an item stand in rooms that work. */
+  items(kind: ItemKind): number {
+    return this.rooms.filter((room) => this.works(room)).reduce((sum, room) => sum + room.items.filter((item) => item.kind === kind).length, 0);
+  }
+
+  /** The rooms built, by kind. */
+  count(kind: Zone): number {
+    return this.rooms.filter((room) => room.kind === kind).length;
+  }
+
+  has(kind: Zone): boolean {
+    return this.count(kind) > 0;
+  }
+
+  /** Is someone inside a room of this kind? */
+  inside(kind: Zone, x: number, z: number): boolean {
+    return this.roomAt(x, z)?.kind === kind;
+  }
+
+  /** Inside a working room of this kind with at least one of these items in it. */
+  insideWith(kind: RoomKind, item: ItemKind, x: number, z: number): 'ok' | 'none' | 'door' | 'item' {
+    const room = this.roomAt(x, z);
+    if (room?.kind !== kind) return 'none';
+    if (!this.works(room)) return 'door';
+    return room.items.some((one) => one.kind === item) ? 'ok' : 'item';
+  }
+
+  /** Is this spot inside a room of this kind? (The repair shop asks.) */
+  within(kind: RoomKind, x: number, z: number): boolean {
+    return this.inside(kind, x, z);
+  }
+
+  /** Standing on a lift in a workshop. */
+  onLift(x: number, z: number): boolean {
+    const room = this.roomAt(x, z);
+    if (room?.kind !== 'oficina') return false;
+    const { i, j } = this.cellOf(x, z);
+    return room.items.some((item) => item.kind === 'elevador' && i >= item.i && i < item.i + item.w && j >= item.j && j < item.j + item.d);
+  }
+
+  /** Every target of every range lane. */
+  get targets(): { x: number; z: number }[] {
+    return this.rooms.flatMap((room) => room.items.flatMap((item) => (item.target ? [item.target] : [])));
+  }
+
+  /** A towed vehicle left at the pound: false if there is none or it is full. */
+  impound(model: THREE.Object3D): boolean {
+    for (const room of this.rooms) {
+      if (room.kind !== 'patio' || room.parked.length >= room.bays.length) continue;
+      const bay = room.bays[room.parked.length]!;
+      this.scene.attach(model);
+      model.position.set(bay.x, 0, bay.z);
+      model.rotation.set(0, this.heading, 0);
+      room.parked.push(model);
+      return true;
+    }
+    return false;
+  }
+
+  /** Spare patrol cars standing in the garages. */
+  get spares(): number {
+    return this.rooms.filter((room) => room.kind === 'garagem').reduce((sum, room) => sum + room.items.filter((item) => item.car).length, 0);
+  }
+
+  /** A spare leaves the garage (a patrol whose car was wrecked takes it): false if none. */
+  takeSpare(): boolean {
+    for (const room of this.rooms) {
+      if (room.kind !== 'garagem') continue;
+      const item = room.items.find((one) => one.car);
+      if (!item?.car) continue;
+      item.car.removeFromParent();
+      item.car = null;
+      return true;
+    }
+    return false;
+  }
+
+  /** Cars standing in the impound lot. */
+  get impounded(): number {
+    return this.rooms.filter((room) => room.kind === 'patio').reduce((sum, room) => sum + room.parked.length, 0);
+  }
+
+  /** What is missing for each room to work, for the catalogue. */
+  needs(): string[] {
+    const out: string[] = [];
+    const want: Partial<Record<RoomKind, ItemKind[]>> = { alojamento: ['beliche'], refeitorio: ['fogao', 'mesa'], armas: ['balcao'], tiro: ['raia'], garagem: ['vagaReserva'], oficina: ['elevador'] };
+    for (const room of this.rooms) {
+      if (room.kind === 'corredor') continue;
+      const name = ZONES[room.kind].name;
+      if (!this.works(room)) out.push(`${name}: sem porta`);
+      for (const kind of want[room.kind as RoomKind] ?? []) if (!room.items.some((item) => item.kind === kind)) out.push(`${name}: falta ${ITEMS[kind].name.toLowerCase()}`);
+    }
+    return [...new Set(out)];
+  }
+
+  // --- walls
+
+  /** The rooms on either side of an edge. */
+  private sides(key: string): [Room | null, Room | null] {
+    const [i, j] = key.slice(1).split(',').map(Number) as [number, number];
+    return key[0] === 'a' ? [this.roomOn(i - 1, j), this.roomOn(i, j)] : [this.roomOn(i, j - 1), this.roomOn(i, j)];
+  }
+
+  /** What stands on an edge: nothing, a wall, a door or a fence. */
+  private edgeKind(key: string): 'none' | 'wall' | 'door' | 'fence' {
+    const [a, b] = this.sides(key);
+    if (a === b) return 'none';
+    if (a?.kind === 'corredor' && b?.kind === 'corredor') return 'none';
+    const wants = (room: Room | null, front: boolean): 'none' | 'wall' | 'fence' => {
+      if (!room) return 'none';
+      const shell = ZONES[room.kind].shell;
+      if (shell === 'room') return 'wall';
+      // Cars go in through the side towards the road.
+      if (shell === 'open') return front ? 'none' : 'wall';
+      if (shell === 'fence') return front ? 'none' : 'fence';
+      return 'none';
+    };
+    const [i, j] = key.slice(1).split(',').map(Number) as [number, number];
+    const frontOf = (room: Room | null): boolean => key[0] === 'o' && !!room && j === room.j;
+    const one = wants(a, false);
+    const two = wants(b, frontOf(b));
+    const kind = one === 'wall' || two === 'wall' ? 'wall' : one === 'fence' || two === 'fence' ? 'fence' : 'none';
+    if (kind === 'wall' && this.doors.has(key)) return 'door';
+    void i;
+    return kind;
+  }
+
+  /** Every edge round every room. */
+  private edges(): string[] {
+    const keys = new Set<string>();
+    for (const room of this.rooms) {
+      for (let i = room.i; i < room.i + room.along; i += 1) {
+        keys.add(`o${i},${room.j}`);
+        keys.add(`o${i},${room.j + room.out}`);
+      }
+      for (let j = room.j; j < room.j + room.out; j += 1) {
+        keys.add(`a${room.i},${j}`);
+        keys.add(`a${room.i + room.along},${j}`);
+      }
+    }
+    return [...keys];
+  }
+
+  /**
+   * Keeps someone on foot from walking through a wall or a fence: `from` where they were,
+   * `to` where they would be. Returns where they may be.
+   */
+  confine(from: { x: number; z: number }, to: { x: number; z: number }): { x: number; z: number } {
+    if (!this.rooms.length) return to;
+    const a = this.local(from.x, from.z);
+    const b = this.local(to.x, to.z);
+    const r = 0.3;
+    const crossing = (u0: number, u1: number, base: number): number | null => {
+      // The grid line crossed going from u0 to u1, padded by the body's half width.
+      const g0 = Math.floor((u0 - base + (u1 > u0 ? r : -r)) / CELL);
+      const g1 = Math.floor((u1 - base + (u1 > u0 ? r : -r)) / CELL);
+      if (g0 === g1) return null;
+      return u1 > u0 ? g1 : g0;
+    };
+    let along = b.along;
+    let out = b.out;
+    const line = crossing(a.along, b.along, -HALF);
+    if (line !== null) {
+      const j = Math.floor((a.out - FROM_EDGE) / CELL);
+      const kind = this.edgeKind(`a${line},${j}`);
+      if (kind === 'wall' || kind === 'fence') along = a.along;
+    }
+    const row = crossing(a.out, b.out, FROM_EDGE);
+    if (row !== null) {
+      const i = Math.floor((along + HALF) / CELL);
+      const kind = this.edgeKind(`o${i},${row}`);
+      if (kind === 'wall' || kind === 'fence') out = a.out;
+    }
+    if (along === b.along && out === b.out) return to;
+    const [x, , z] = this.point(along, out, 0);
+    return { x: x!, z: z! };
+  }
+
+  /** How far a shot from `from` along (dx, dz) goes before a wall of the post, or null. */
+  wallAlong(from: { x: number; z: number }, dx: number, dz: number, range: number): number | null {
+    if (!this.rooms.length) return null;
+    let last = this.cellOf(from.x, from.z);
+    for (let d = 0.2; d < range; d += 0.2) {
+      const now = this.cellOf(from.x + dx * d, from.z + dz * d);
+      if (now.i !== last.i) {
+        const kind = this.edgeKind(`a${Math.max(now.i, last.i)},${last.j}`);
+        if (kind === 'wall') return d;
+      }
+      if (now.j !== last.j) {
+        const kind = this.edgeKind(`o${now.i},${Math.max(now.j, last.j)}`);
+        if (kind === 'wall') return d;
+      }
+      last = now;
+    }
+    return null;
+  }
+
+  // --- saving
+
+  /** What the save keeps of the post: rooms, their equipment, doors and money. */
+  snapshot(): PostSave {
+    return {
+      budget: this.budget,
+      rooms: this.rooms.map((room) => ({
+        kind: room.kind,
+        i: room.i,
+        j: room.j,
+        along: room.along,
+        out: room.out,
+        impounded: room.parked.length,
+        items: room.items.map((item) => ({ kind: item.kind, i: item.i, j: item.j, turned: item.w !== ITEMS[item.kind].w || item.d !== ITEMS[item.kind].d, car: !!item.car })),
+      })),
+      doors: [...this.doors],
+    };
+  }
+
+  /** Builds the post back from a save, without charging for it. Impounded cars come back as count only. */
+  restore(save: PostSave, impounded: () => THREE.Object3D | null): void {
+    for (const room of [...this.rooms]) {
+      const at = this.cellPoint(room.i + 0.5, room.j + 0.5);
+      this.remove(at.x, at.z);
+    }
+    this.budget = 1e9;
+    for (const room of save.rooms) {
+      this.addRoom(room.kind, room.i, room.j, room.along, room.out);
+      for (const item of room.items) {
+        this.addItem(item.kind, item.i, item.j, item.turned);
+        if (!item.car) {
+          const placed = this.roomOn(item.i, item.j)?.items.find((one) => one.i === item.i && one.j === item.j);
+          placed?.car?.removeFromParent();
+          if (placed) placed.car = null;
+        }
+      }
+      for (let n = 0; n < room.impounded; n += 1) {
+        const model = impounded();
+        if (model) this.impound(model);
+      }
+    }
+    for (const key of save.doors) this.doors.add(key);
+    this.budget = save.budget;
+    this.rebuild();
+  }
+
+  // --- building
+
+  /** Keys while building; a string (maybe empty) when the key was the builder's. */
+  key(code: string): string | null {
+    if (code === 'KeyR') {
+      this.turned = !this.turned;
+      return '';
+    }
+    if (code === 'KeyO' || code === 'Escape') {
+      this.setBuilding(false);
+      return 'Obras encerradas.';
+    }
+    return null;
+  }
+
+  setBuilding(on: boolean): void {
+    this.building = on;
+    this.grid.visible = on;
+    this.ghost.visible = false;
+    this.start = null;
+  }
+
+  private squareUnder(cursor: THREE.Vector3 | null): { i: number; j: number } | null {
+    if (!cursor) return null;
+    const { i, j } = this.cellOf(cursor.x, cursor.z);
+    return i >= 0 && j >= 0 && i < COLUMNS && j < ROWS ? { i, j } : null;
+  }
+
+  /** The wall edge nearest the mouse, if it is close to one. */
+  private edgeUnder(cursor: THREE.Vector3 | null): string | null {
+    if (!cursor) return null;
+    const { along, out } = this.local(cursor.x, cursor.z);
+    const fa = (along + HALF) / CELL;
+    const fo = (out - FROM_EDGE) / CELL;
+    const da = Math.abs(fa - Math.round(fa));
+    const dout = Math.abs(fo - Math.round(fo));
+    if (Math.min(da, dout) > 0.3) return null;
+    return da < dout ? `a${Math.round(fa)},${Math.floor(fo)}` : `o${Math.floor(fa)},${Math.round(fo)}`;
+  }
+
+  /** Left button down while building. */
+  press(cursor: THREE.Vector3 | null): string {
+    if (this.tool === 'room') {
+      this.start = this.squareUnder(cursor);
+      return this.start ? '' : 'Fora do terreno do posto.';
+    }
+    if (this.tool === 'door') return this.cutDoor(this.edgeUnder(cursor));
+    const at = this.squareUnder(cursor);
+    if (!at) return 'Fora do terreno do posto.';
+    const spec = ITEMS[this.item];
+    const [w, d] = this.turned ? [spec.d, spec.w] : [spec.w, spec.d];
+    // The mouse holds the item by its middle.
+    return this.addItem(this.item, at.i - Math.floor((w - 1) / 2), at.j - Math.floor((d - 1) / 2), this.turned);
+  }
+
+  /** Left button up while building: a dragged room is built. */
+  release(cursor: THREE.Vector3 | null): string {
+    if (this.tool !== 'room' || !this.start) return '';
+    const end = this.squareUnder(cursor) ?? this.start;
+    const i = Math.min(this.start.i, end.i);
+    const j = Math.min(this.start.j, end.j);
+    const along = Math.abs(end.i - this.start.i) + 1;
+    const out = Math.abs(end.j - this.start.j) + 1;
+    this.start = null;
+    return this.addRoom(this.choice, i, j, along, out);
+  }
+
+  private free(i: number, j: number, along: number, out: number): boolean {
+    if (i < 0 || j < 0 || i + along > COLUMNS || j + out > ROWS) return false;
+    return !this.rooms.some((room) => i < room.i + room.along && room.i < i + along && j < room.j + room.out && room.j < j + out);
+  }
+
+  /** Builds a room on these squares (also for tests and the QA pass). */
+  addRoom(kind: Zone, i: number, j: number, along: number, out: number): string {
+    const spec = ZONES[kind];
+    const [m0, m1] = spec.min;
+    if (!((along >= m0 && out >= m1) || (along >= m1 && out >= m0))) return `${spec.name}: no mínimo ${m0}×${m1} quadrados.`;
+    if (!this.free(i, j, along, out)) return 'Não cabe aí: tem obra no caminho.';
+    const cost = spec.perCell * along * out;
+    if (this.budget < cost) return `Verba insuficiente: ${spec.name} ${along}×${out} custa Cr$ ${cost} mil.`;
+    this.budget -= cost;
+    const room: Room = { kind, i, j, along, out, items: [], bays: [], parked: [], roof: null };
+    if (kind === 'patio') {
+      // Bays of 2 by 3 squares across the pound.
+      for (let a = 0; a + 2 <= along; a += 2) for (let o = 0; o + 3 <= out; o += 3) room.bays.push(this.cellPoint(i + a + 1, j + o + 1.5));
+    }
+    if (kind === 'bomba') this.pumpSpots.push(this.cellPoint(i + along / 2, j + out / 2));
+    this.rooms.push(room);
+    this.rebuild();
+    const hint = spec.shell === 'room' && kind !== 'corredor' ? ' Ponha uma porta (aba Passagens).' : '';
+    return `${spec.name} construíd${spec.ending}: Cr$ ${cost} mil. Verba: Cr$ ${this.budget} mil.${hint}`;
+  }
+
+  /** Cuts a door into a wall edge. */
+  cutDoor(key: string | null): string {
+    if (!key) return 'Aponte para uma parede.';
+    if (this.doors.has(key)) return 'Já tem porta aí.';
+    if (this.edgeKind(key) !== 'wall') return 'Porta só em parede.';
+    if (this.budget < DOOR_COST) return `Verba insuficiente: porta custa Cr$ ${DOOR_COST} mil.`;
+    this.budget -= DOOR_COST;
+    this.doors.add(key);
+    this.rebuild();
+    return `Porta aberta. Verba: Cr$ ${this.budget} mil.`;
+  }
+
+  /** Puts an item of equipment in the room under it (also for tests). */
+  addItem(kind: ItemKind, i: number, j: number, turned = false): string {
+    const spec = ITEMS[kind];
+    const [w, d] = turned ? [spec.d, spec.w] : [spec.w, spec.d];
+    const room = this.roomOn(i, j);
+    const fits = room && room.kind === spec.room && i >= room.i && j >= room.j && i + w <= room.i + room.along && j + d <= room.j + room.out;
+    if (!room || !fits) return `${spec.name}: só dentro d${ZONES[spec.room].ending} ${ZONES[spec.room].name.toLowerCase()}, e cabendo (R gira).`;
+    if (room.items.some((item) => i < item.i + item.w && item.i < i + w && j < item.j + item.d && item.j < j + d)) return 'Já tem equipamento aí.';
+    if (this.budget < spec.cost) return `Verba insuficiente: ${spec.name} custa Cr$ ${spec.cost} mil.`;
+    this.budget -= spec.cost;
+    const item: Item = { kind, i, j, w, d, car: null, target: null };
+    if (kind === 'vagaReserva' && this.patrol) {
+      const car = this.patrol();
+      const at = this.cellPoint(i + w / 2, j + d / 2);
+      car.position.set(at.x, 0, at.z);
+      car.rotation.y = this.heading + (d >= w ? 0 : Math.PI / 2);
+      this.scene.add(car);
+      item.car = car;
+    }
+    room.items.push(item);
+    this.rebuild();
+    return `${spec.name} instalad${kind === 'mesa' || kind === 'geladeira' || kind === 'bancada' || kind === 'raia' || kind === 'vagaReserva' ? 'a' : 'o'}. Verba: Cr$ ${this.budget} mil.`;
+  }
+
+  /** Right click while building: equipment first, then a door, then the room; half back. */
+  remove(x: number, z: number): string {
+    const room = this.roomAt(x, z);
+    const { i, j } = this.cellOf(x, z);
+    const item = room?.items.find((one) => i >= one.i && i < one.i + one.w && j >= one.j && j < one.j + one.d);
+    if (room && item) {
+      room.items.splice(room.items.indexOf(item), 1);
+      item.car?.removeFromParent();
+      const back = Math.round(ITEMS[item.kind].cost / 2);
+      this.budget += back;
+      this.rebuild();
+      return `${ITEMS[item.kind].name} retirado, voltaram Cr$ ${back} mil.`;
+    }
+    const edge = this.edgeUnder(new THREE.Vector3(x, 0, z));
+    if (edge && this.doors.has(edge)) {
+      this.doors.delete(edge);
+      this.budget += Math.round(DOOR_COST / 2);
+      this.rebuild();
+      return 'Porta fechada com parede.';
+    }
+    if (!room) return '';
+    for (const one of room.items) one.car?.removeFromParent();
+    for (const car of room.parked) car.removeFromParent();
+    if (room.kind === 'bomba') {
+      const at = this.cellPoint(room.i + room.along / 2, room.j + room.out / 2);
+      const spot = this.pumpSpots.findIndex((p) => Math.hypot(p.x - at.x, p.z - at.z) < 0.5);
+      if (spot >= 0) this.pumpSpots.splice(spot, 1);
+    }
+    this.rooms.splice(this.rooms.indexOf(room), 1);
+    // Doors left in walls that are gone.
+    for (const key of [...this.doors]) if (this.edgeKind(key) !== 'door') this.doors.delete(key);
+    const spec = ZONES[room.kind];
+    const back = Math.round((spec.perCell * room.along * room.out + room.items.reduce((sum, one) => sum + ITEMS[one.kind].cost, 0)) / 2);
+    this.budget += back;
+    this.rebuild();
+    return `${spec.name} demolid${spec.ending}, voltaram Cr$ ${back} mil.`;
+  }
+
+  update(dt: number, cursor: THREE.Vector3 | null, who: { x: number; z: number }): void {
+    this.aim(cursor);
+    // A roof goes see-through while someone is in or by the room.
+    for (const room of this.rooms) {
+      if (!room.roof) continue;
+      const material = room.roof.material as THREE.MeshLambertMaterial;
+      const p = room.roof.position;
+      const near = Math.hypot(p.x - who.x, p.z - who.z) < Math.max(room.along, room.out) * CELL * 0.5 + 4 || this.building;
+      material.opacity += ((near ? 0.12 : 1) - material.opacity) * Math.min(1, dt * 6);
+      material.depthWrite = material.opacity > 0.95;
+    }
+  }
+
+  /** The ghost under the mouse: the dragged room, the item, or the wall a door would go in. */
+  private aim(cursor: THREE.Vector3 | null): void {
+    this.ghost.visible = false;
+    this.hover = null;
+    this.edge = null;
+    if (!this.building || !cursor) return;
+    const box = (i: number, j: number, along: number, out: number, height: number, ok: boolean): void => {
+      const [x, , z] = this.point((i + along / 2) * CELL - HALF, FROM_EDGE + (j + out / 2) * CELL, 0);
+      this.ghost.position.set(x!, height / 2, z!);
+      this.ghost.rotation.y = this.heading;
+      this.ghost.scale.set(out * CELL, height, along * CELL);
+      this.ghostMaterial.color.set(ok ? '#4ad66d' : '#e0483a');
+      this.ghost.visible = true;
+    };
+    if (this.tool === 'door') {
+      const key = this.edgeUnder(cursor);
+      if (!key) return;
+      this.edge = key;
+      const [i, j] = key.slice(1).split(',').map(Number) as [number, number];
+      const ok = this.edgeKind(key) === 'wall' && this.budget >= DOOR_COST;
+      if (key[0] === 'a') box(i - 0.1, j, 0.2, 1, WALL, ok);
+      else box(i, j - 0.1, 1, 0.2, WALL, ok);
+      return;
+    }
+    const at = this.squareUnder(cursor);
+    if (!at) return;
+    this.hover = at;
+    if (this.tool === 'room') {
+      const from = this.start ?? at;
+      const i = Math.min(from.i, at.i);
+      const j = Math.min(from.j, at.j);
+      const along = Math.abs(at.i - from.i) + 1;
+      const out = Math.abs(at.j - from.j) + 1;
+      const spec = ZONES[this.choice];
+      const [m0, m1] = spec.min;
+      const big = (along >= m0 && out >= m1) || (along >= m1 && out >= m0);
+      box(i, j, along, out, 0.6, this.free(i, j, along, out) && this.budget >= spec.perCell * along * out && (big || !this.start));
+      return;
+    }
+    const spec = ITEMS[this.item];
+    const [w, d] = this.turned ? [spec.d, spec.w] : [spec.w, spec.d];
+    const i = at.i - Math.floor((w - 1) / 2);
+    const j = at.j - Math.floor((d - 1) / 2);
+    const room = this.roomOn(i, j);
+    const ok = !!room && room.kind === spec.room && i + w <= room.i + room.along && j + d <= room.j + room.out && !room.items.some((item) => i < item.i + item.w && item.i < i + w && j < item.j + item.d && item.j < j + d);
+    box(i, j, w, d, 1.2, ok && this.budget >= spec.cost);
+  }
+
+  /** A size label for the ghost while dragging. */
+  get dragging(): string {
+    if (this.tool !== 'room' || !this.start || !this.hover) return '';
+    const along = Math.abs(this.hover.i - this.start.i) + 1;
+    const out = Math.abs(this.hover.j - this.start.j) + 1;
+    return `${along}×${out} · Cr$ ${ZONES[this.choice].perCell * along * out} mil`;
+  }
+
+  // --- drawing
+
+  /** Draws the whole post again: floors, walls and doors, roofs, equipment. */
+  private rebuild(): void {
+    // Each rebuild makes new boxes: free the old ones' buffers.
+    for (const child of [...this.root.children]) {
+      this.root.remove(child);
+      if (child instanceof THREE.Mesh) {
+        child.geometry.dispose();
+        for (const material of [child.material].flat()) material.dispose();
+      }
+    }
+    const put = (w: number, h: number, d: number, color: string | THREE.Material, along: number, out: number, y: number): THREE.Mesh => {
+      const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), typeof color === 'string' ? ps1Material(color) : color);
+      const [x, , z] = this.point(along - HALF, FROM_EDGE + out, 0);
+      mesh.position.set(x!, y + h / 2, z!);
+      mesh.rotation.y = this.heading;
+      this.root.add(mesh);
+      return mesh;
+    };
+    const wall = ps1Material('#d8d2c2');
+    const cap = ps1Material('#6a6458');
+    const wire = ps1Material('#b8bcbc');
+    for (const room of this.rooms) {
+      const spec = ZONES[room.kind];
+      const A = room.along * CELL;
+      const O = room.out * CELL;
+      const a0 = room.i * CELL;
+      const o0 = room.j * CELL;
+      const floor = new THREE.Mesh(new THREE.PlaneGeometry(O - 0.05, A - 0.05).rotateX(-Math.PI / 2), flatMaterial(spec.floor));
+      const [fx, , fz] = this.point(a0 + A / 2 - HALF, FROM_EDGE + o0 + O / 2, 0.02);
+      floor.position.set(fx!, 0.02, fz!);
+      floor.rotation.y = this.heading;
+      floor.renderOrder = -10 + 2.4;
+      this.root.add(floor);
+      if (spec.shell === 'room' || spec.shell === 'open') {
+        const roofMaterial = ps1Material(room.kind === 'corredor' ? '#8a8e92' : '#7d8288');
+        roofMaterial.transparent = true;
+        room.roof = put(O + 0.2, 0.2, A + 0.2, roofMaterial, a0 + A / 2, o0 + O / 2, WALL + (spec.shell === 'open' ? 0.6 : 0));
+      } else if (room.kind === 'bomba') {
+        const canopy = ps1Material('#e6e2d6');
+        canopy.transparent = true;
+        room.roof = put(O, 0.25, A, canopy, a0 + A / 2, o0 + O / 2, 3.4);
+        for (const a of [0.3, A - 0.3]) for (const o of [0.3, O - 0.3]) put(0.15, 3.4, 0.15, '#d8d2c2', a0 + a, o0 + o, 0);
+        put(1.0, 0.15, 2.2, '#c9c4b6', a0 + A / 2, o0 + O / 2, 0);
+        put(0.6, 1.6, 0.9, '#d23a2a', a0 + A / 2, o0 + O / 2, 0.15);
+        put(0.62, 0.3, 0.92, '#f2efe6', a0 + A / 2, o0 + O / 2, 1.3);
+      } else room.roof = null;
+      for (const item of room.items) this.drawItem(item, put);
+    }
+    // Walls, doors and fences on the edges, each a 2 m piece.
+    for (const key of this.edges()) {
+      const kind = this.edgeKind(key);
+      if (kind === 'none') continue;
+      const [i, j] = key.slice(1).split(',').map(Number) as [number, number];
+      const across = key[0] === 'a';
+      // The middle of the edge, and a box spanning it.
+      const ma = across ? i * CELL : (i + 0.5) * CELL;
+      const mo = across ? (j + 0.5) * CELL : j * CELL;
+      const span = (length: number, h: number, y: number, material: THREE.Material, shift = 0): void => {
+        if (across) put(length, h, 0.2, material, ma, mo + shift, y);
+        else put(0.2, h, length, material, ma + shift, mo, y);
+      };
+      if (kind === 'fence') {
+        span(CELL, 1.8, 0, wire);
+        put(0.1, 2.0, 0.1, '#5a5a58', across ? ma : ma - CELL / 2, across ? mo - CELL / 2 : mo, 0);
+      } else if (kind === 'wall') {
+        span(CELL, WALL, 0, wall);
+        span(CELL, 0.06, WALL, cap);
+      } else {
+        // A door: the wall either side, the lintel over it, and the leaf swung open.
+        const gap = 1.1;
+        const side = (CELL - gap) / 2;
+        span(side, WALL, 0, wall, -(gap + side) / 2);
+        span(side, WALL, 0, wall, (gap + side) / 2);
+        span(gap, 0.6, WALL - 0.6, wall);
+        span(CELL, 0.06, WALL, cap);
+        const leaf = ps1Material('#7a5232');
+        if (across) put(0.9, 2.1, 0.06, leaf, ma + 0.48, mo - gap / 2 + 0.03, 0);
+        else put(0.06, 2.1, 0.9, leaf, ma - gap / 2 + 0.03, mo + 0.48, 0);
+      }
+    }
+  }
+
+  /** One piece of equipment, inside its squares. */
+  private drawItem(item: Item, put: (w: number, h: number, d: number, color: string, along: number, out: number, y: number) => THREE.Mesh): void {
+    const a0 = item.i * CELL;
+    const o0 = item.j * CELL;
+    const A = item.w * CELL;
+    const O = item.d * CELL;
+    // Long things lie along the long side: (l, s) is along that side and across it.
+    const longAlong = A >= O;
+    const L = longAlong ? A : O;
+    const S = longAlong ? O : A;
+    const at = (sw: number, h: number, lw: number, color: string, l: number, s: number, y = 0): THREE.Mesh =>
+      longAlong ? put(sw, h, lw, color, a0 + l, o0 + s, y) : put(lw, h, sw, color, a0 + s, o0 + l, y);
+    switch (item.kind) {
+      case 'beliche':
+        at(0.9, 0.45, 1.9, '#5d6650', L / 2, S / 2, 0.25);
+        at(0.7, 0.12, 0.5, '#ece8dc', L / 2 - 0.65, S / 2, 0.7);
+        at(0.9, 0.12, 1.9, '#5d6650', L / 2, S / 2, 1.5);
+        at(0.08, 1.7, 0.08, '#3a3a36', 0.1, S / 2 - 0.4);
+        at(0.08, 1.7, 0.08, '#3a3a36', L - 0.1, S / 2 + 0.4);
+        break;
+      case 'armario':
+        for (const l of [0.5, 1.0, 1.5]) at(0.5, 1.9, 0.48, '#6e7a72', l, S - 0.3);
+        break;
+      case 'mesa':
+        at(1.0, 0.1, L - 1.4, '#8a6a44', L / 2, S / 2, 0.75);
+        at(0.15, 0.75, 0.15, '#4a3a2a', L / 2, S / 2);
+        for (const off of [-0.85, 0.85]) at(0.35, 0.45, L - 1.4, '#6a5038', L / 2, S / 2 + off);
+        break;
+      case 'fogao':
+        at(0.8, 0.9, 1.8, '#bdb6a6', L / 2, S - 0.45);
+        at(0.6, 0.05, 0.6, '#1e1e1e', L / 2 - 0.4, S - 0.45, 0.9);
+        at(0.3, 0.25, 0.3, '#9a9a9a', L / 2 + 0.4, S - 0.45, 0.9);
+        break;
+      case 'geladeira':
+        at(0.7, 1.8, 0.7, '#ece8dc', L / 2, S - 0.4);
+        break;
+      case 'balcao':
+        at(0.8, 1.0, L - 0.6, '#7a6a5a', L / 2, S / 2);
+        at(0.9, 0.05, L - 0.5, '#5a4630', L / 2, S / 2, 1.0);
+        break;
+      case 'rackEscopeta':
+      case 'rackSubmetralhadora':
+      case 'rackFuzil': {
+        const colour = item.kind === 'rackEscopeta' ? '#5a4630' : item.kind === 'rackSubmetralhadora' ? '#3e4a56' : '#4a5232';
+        at(0.45, 2.0, 1.8, colour, L / 2, S - 0.3);
+        const tall = item.kind === 'rackSubmetralhadora' ? 0.7 : 1.2;
+        for (let l = 0.35; l < L - 0.2; l += 0.32) at(0.1, tall, 0.1, '#1e1e1e', l, S - 0.6, 0.5);
+        break;
+      }
+      case 'raia': {
+        at(0.06, 0.04, L - 2.2, '#d9d6cc', L / 2 + 0.6, S - 0.1, 0.02);
+        at(1.3, 1.1, 0.12, '#7a6a5a', 1.2, S / 2);
+        at(1.0, 1.5, 0.06, '#ece8dc', L - 0.5, S / 2, 0.6);
+        const bull = at(0.3, 0.3, 0.08, '#1e1e1e', L - 0.5, S / 2, 1.2);
+        at(S - 0.2, 2.4, 0.3, '#6a5a3a', L - 0.15, S / 2);
+        item.target = { x: bull.position.x, z: bull.position.z };
+        break;
+      }
+      case 'vagaReserva':
+        for (const s of [0.1, S - 0.1]) at(0.1, 0.02, L - 0.4, '#e8e6df', L / 2, s, 0.02);
+        break;
+      case 'elevador':
+        for (const s of [0.4, S - 0.4]) at(0.25, 1.6, 0.25, '#c9a227', L / 2, s);
+        at(S - 0.4, 0.12, 0.4, '#c9a227', L / 2, S / 2, 1.5);
+        for (const s of [S / 2 - 0.9, S / 2 + 0.9]) at(0.3, 0.1, L - 1.2, '#7a6a2a', L / 2, s, 0.02);
+        break;
+      case 'bancada':
+        at(0.7, 0.9, L - 0.4, '#5a4630', L / 2, S - 0.4);
+        at(0.5, 0.6, 0.5, '#e05030', 0.4, S - 0.4, 0.9);
+        for (let n = 0; n < 3; n += 1) at(0.6, 0.22, 0.6, '#1e1e1e', L - 0.5, 0.5, n * 0.22);
+        break;
+    }
+  }
+}

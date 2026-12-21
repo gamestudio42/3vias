@@ -1,0 +1,11 @@
+{
+  "title": "Três Vias",
+  "tagline": {
+    "en": "Run a highway patrol post in 1990s Brazil.",
+    "pt": "Comande um posto da patrulha rodoviária no Brasil dos anos 90."
+  },
+  "cover": "docs/screenshots/cover.jpg",
+  "genre": "management-sim",
+  "tech": ["TypeScript", "Three.js", "Web Audio"],
+  "order": 8
+}
