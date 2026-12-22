@@ -27,6 +27,12 @@ export const INTERNAL = [
   'docs/README.md',
   'docs/PUBLICAR.md',
   'docs/screenshots/spike0-batida.png',
+  // The launch video, filmed in the game.
+  'tools/teaser',
+  'apps/game/src/telejornal.ts',
+  'apps/game/src/tv.ts',
+  'apps/game/telejornal.html',
+  'apps/game/tv.html',
 ];
 
 const root = join(import.meta.dirname, '..', '..');

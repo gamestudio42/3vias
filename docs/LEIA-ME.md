@@ -4,7 +4,7 @@ Comande um posto da Polícia Rodoviária Brasileira num Brasil dos anos 90 que n
 a serra, socorra quem bateu, aborde quem passa, reboque o que ficou na pista e cuide do posto. Tudo
 no navegador, em 3D low poly no estilo PS1, sem instalar nada.
 
-Esta é a versão **alfa 0.2.0**. No **Novo jogo** você escolhe:
+Esta é a versão **alfa 0.2.1**. No **Novo jogo** você escolhe:
 - **Campanha:** sargento novo num posto pronto, com um capitão que ensina o serviço. Depois da promoção, a chefia de um posto do zero.
 - **Modo livre:** o posto pronto, com viatura, moto, a JC 20 e a JC 20 guincho no pátio.
 

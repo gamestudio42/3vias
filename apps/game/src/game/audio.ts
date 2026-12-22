@@ -293,7 +293,8 @@ interface Bed {
 
 export class RoadAudio {
   private readonly buffers = new Map<string, AudioBuffer>();
-  private readonly master: GainNode;
+  /** What the volume keys turn: the road's sounds and the music. */
+  readonly master: GainNode;
   /** Everything outside the menus: quiet while the papers are open. */
   private readonly world: GainNode;
   private readonly own: Voice;
@@ -480,7 +481,8 @@ export class RoadAudio {
     const { beds } = this;
     const speed = heard.aboard ? Math.min(1.3, player.speed / 33) : 0;
     const paved = player.surface === 'asphalt';
-    this.to(beds.roll.gain.gain, paved ? 0.5 * speed : 0.35 * speed);
+    // Under the engine, not over it (owner, 22/12: too loud from inside the car).
+    this.to(beds.roll.gain.gain, paved ? 0.18 * speed : 0.2 * speed);
     this.to(beds.gravel.gain.gain, paved ? 0 : 0.55 * Math.min(1, player.speed / 14) * (heard.aboard ? 1 : 0));
     this.to(beds.spray.gain.gain, paved ? 0.16 * speed * heard.wet : 0);
     // A little wind always blows on the serra; the rest is the car's own speed.

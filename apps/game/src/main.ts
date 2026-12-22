@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { isLoading, loadDone, loadStep, picturesIn } from './ui/loading';
 import { RoadAudio, type Heard } from './game/audio';
+import { Score, type Mood, type Scene } from './game/music';
 import { TopDownCamera } from './game/camera';
 import { buildCar, crushCabin, dent, EMBLEM, mountOfficer, nearestWheel, SIGNATURE, type CarModel, type Part, type VehicleKind } from './game/car';
 import { COW_MASS, COW_RADIUS, Cow } from './game/cattle';
@@ -3864,15 +3865,20 @@ function spawnTaken(v: Vehicle, at: { x: number; z: number }): boolean {
 // --- sound (audio.ts): it starts with the first key or click, as browsers demand
 
 let audio: RoadAudio | null = null;
+let score: Score | null = null;
 const VOLUME_KEY = 'tresvias.volume';
 const savedVolume = localStorage.getItem(VOLUME_KEY);
 let volume = savedVolume === null ? 0.7 : Math.max(0, Math.min(1, Number(savedVolume) || 0));
 let muted = false;
+/** The music's own volume, from the options once they are read. */
+let musicVolume = 0.6;
 
 function unlockAudio(): void {
   if (!audio) {
     audio = new RoadAudio(new AudioContext());
     audio.setVolume(muted ? 0 : volume);
+    score = new Score(audio.context, audio.master);
+    score.setVolume(musicVolume);
   }
   const { context } = audio;
   if (context instanceof AudioContext && context.state === 'suspended' && !document.hidden) void context.resume();
@@ -3922,11 +3928,32 @@ function heard(): Heard {
   };
 }
 
+/** What the music should be doing: the most pressing thing going on, and how fast it goes. */
+function mood(): Mood {
+  const here = onFoot ?? player;
+  const aboard = playerAboard && !onFoot;
+  const pace = aboard && !player.wrecked ? Math.min(1, player.speed / 36) : 0;
+  const muffled = papersOpen || shiftReport.open || menu.open || screenOpen();
+  const near = (driver: Driver, reach: number): boolean => Math.hypot(driver.vehicle.x - here.x, driver.vehicle.z - here.z) < reach;
+  const chasing = (): boolean =>
+    traffic.some((driver) => !driver.waiting && ((driver.stop?.phase === 'fleeing' && near(driver, 190)) || (driver.street === 'racing' && siren && aboard && near(driver, 250))));
+  const atHome = Math.hypot(here.x - base.centre.x, here.z - base.centre.z) < (onFoot ? 80 : 60) && (!aboard || player.speed < 8);
+  const dark = sky.hour >= 19 || sky.hour < 5.5;
+  let scene: Scene = 'road';
+  if (menu.open && titleOrbit) scene = 'title';
+  else if (racha) scene = racha.phase === 'over' ? 'road' : 'race';
+  else if (chasing()) scene = 'chase';
+  else if (aboard && (siren || call?.phase === 'going')) scene = 'response';
+  else if (atHome) scene = dark ? 'postNight' : 'postDay';
+  return { scene, pace, muffled: muffled && scene !== 'title' };
+}
+
 function sound(dt: number): void {
   parkedFor = player.speed < 1 ? parkedFor + dt : 0;
   if (!audio) return;
   audio.setQuiet(false);
   audio.update(heard());
+  score?.update(mood());
   const lit = playerIndicator !== null && clockTime % 0.7 < 0.38;
   if (lit !== relayOn && playerAboard && !onFoot) audio.relay(lit);
   relayOn = lit;
@@ -7580,6 +7607,8 @@ function damage(impact: Impact): void {
   const side = impact.nx * cos - impact.nz * sin;
   if (v === player) view.shake(Math.min(2.5, dv * 0.12));
   audio?.crash(heard(), impact.x, impact.z, dv);
+  // A hard one with the player in it leaves his ears ringing.
+  if (dv > 5 && playerAboard && !onFoot && (impact.vehicle === player || impact.other === player)) score?.daze(dv / 16);
   // What the car feels of it: a prepared one lasts longer (its people get the whole blow).
   const felt = dv / (v.spec.tough ?? 1);
   // A motorcycle breaks up around its engine: that alone does not set it on fire.
@@ -9570,6 +9599,8 @@ function applyOptions(o: MenuOptions): void {
   volume = o.volume;
   localStorage.setItem(VOLUME_KEY, String(volume));
   audio?.setVolume(muted ? 0 : volume);
+  musicVolume = o.music;
+  score?.setVolume(musicVolume);
   if (o.resolution !== internalHeight) {
     internalHeight = o.resolution;
     resize();
@@ -10230,6 +10261,7 @@ function tick(dt: number): void {
   // The game waits while the officer reads the papers, the shift's report, the map or a menu.
   if (papersOpen || shiftReport.open || menu.open || screenOpen()) {
     audio?.setQuiet(true);
+    score?.update(mood());
     markMap();
     // At the desk the captain still talks, and the PC's orders are ticked off.
     if (terminal.open && (act || act2)) {
@@ -10657,6 +10689,11 @@ if (DEV_TOOLS) {
     renderer,
     heard,
     RoadAudio,
+    Score,
+    mood,
+    get score() {
+      return score;
+    },
     get audio() {
       return audio;
     },

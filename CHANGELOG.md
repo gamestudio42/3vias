@@ -12,6 +12,14 @@ Como o número anda:
 
 ---
 
+## Alfa 0.2.1 (22 de dezembro de 2026)
+
+O jogo ganhou música. Um jogo salvo no alfa 0.2.0 continua normalmente.
+
+- A trilha acompanha o que acontece: o dia e a noite no posto, a patrulha, a sirene, a perseguição e o racha. Acelera com o carro e abafa numa batida.
+- Volume só da música em Opções.
+- O barulho do pneu no asfalto ficou mais baixo dentro do carro.
+
 ## Alfa 0.2.0 (22 de dezembro de 2026)
 
 A campanha abriu, com os dois primeiros atos, e o jogo ganhou moto, plantações, obras de alvenaria e um racha. Um jogo salvo no alfa 0.1.0 não continua nesta versão: comece um novo.

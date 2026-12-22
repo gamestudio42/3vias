@@ -28,4 +28,4 @@ export const DEV_TOOLS: boolean = import.meta.env?.DEV ?? false;
 export const CAMPAIGN_OPEN: boolean = true;
 
 /** Must match the root package.json's "version". */
-export const VERSION = '0.2.0-alpha';
+export const VERSION = '0.2.1-alpha';

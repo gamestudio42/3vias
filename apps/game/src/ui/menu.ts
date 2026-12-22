@@ -29,6 +29,8 @@ function newsUnread(): boolean {
 export interface MenuOptions {
   /** 0..1. */
   volume: number;
+  /** The music's own, 0..1, under the volume above. */
+  music: number;
   /** Lines of the internal picture: fewer is chunkier. */
   resolution: number;
   /** The view turns with the patrol (G). */
@@ -47,7 +49,7 @@ export const RESOLUTIONS: [number, string][] = [
 const OPTIONS_KEY = 'tresvias.options.v1';
 
 export function loadOptions(volume: number): MenuOptions {
-  const fallback: MenuOptions = { volume, resolution: 270, follow: true, shake: 1 };
+  const fallback: MenuOptions = { volume, music: 0.6, resolution: 270, follow: true, shake: 1 };
   try {
     const raw = localStorage.getItem(OPTIONS_KEY);
     return raw ? { ...fallback, ...(JSON.parse(raw) as Partial<MenuOptions>) } : fallback;
@@ -347,6 +349,14 @@ export class GameMenu {
               },
             },
             {
+              label: 'Música',
+              hint: 'Só a trilha; em 0% fica só o som da estrada.',
+              step: (by) => {
+                o.music = Math.round(Math.max(0, Math.min(1, o.music + by * 0.1)) * 10) / 10;
+                apply();
+              },
+            },
+            {
               label: 'Resolução',
               hint: 'Menos linhas, mais cara de PS1; mais linhas, mais nítido.',
               step: (by) => {
@@ -404,6 +414,7 @@ export class GameMenu {
   private value(label: string): string {
     const o = this.options;
     if (label === 'Volume') return `${Math.round(o.volume * 100)}%`;
+    if (label === 'Música') return `${Math.round(o.music * 100)}%`;
     if (label === 'Resolução') return RESOLUTIONS.find(([lines]) => lines === o.resolution)?.[1] ?? `${o.resolution} linhas`;
     if (label === 'Câmera gira com a viatura') return o.follow ? 'sim' : 'não';
     if (label === 'Tremor nas batidas') return `${Math.round(o.shake * 100)}%`;
