@@ -1,0 +1,11 @@
+// A traffic rider falls, gets up, stands the motorcycle up and rides on, or stays on the verge. Use with "?debug=1&livre=1&hora=10".
+// ARG: [km/h, "low" | "high", what is broken: "" | "wheel" | "engine" | "serious", direction 1 | -1, metres off the road's edge (- on it)].
+(() => { const [kmh, kind, broken, way = 1, off = -1.8] = __ARG__, T = window.__tresvias, K = T.track; window.requestAnimationFrame = () => 0; T.renderer.render = () => {}; T.pump(30, 1 / 30, false);
+  const at = K.strands.find((s) => s.last - s.first > 4000).first + 1800, d = T.traffic.find((q) => q.vehicle.model.kind === 'moto'), v = d.vehicle; if (T.onFoot) T.getIn();
+  const e = K.offset(at - 25, K.layout.edge(at - 25, 1) + 5); T.player.place(e.x, e.z, K.heading(at)); T.player.trackIndex = at - 25; T.stream.update(e.x, e.z, true); for (const q of T.traffic) if (q !== d) q.waiting = true;
+  const p = K.offset(at, way * (K.layout.edge(at, way) + off)); d.direction = way; d.waiting = false; d.stop = d.turn = undefined; d.call = false; d.road = K.strand(at).first; v.place(p.x, p.z, K.heading(at) + (way < 0 ? Math.PI : 0), kmh / 3.6); v.trackIndex = at; T.pump(3, 1 / 60, false);
+  if (broken === 'engine') v.health = 0.1; if (broken === 'wheel') v.model.wheels[1] = null; v.fell = kind; v.goDown(1); T.pump(2, 1 / 60, false);
+  const who = T.casualties.list.at(-1); who.timer = Math.min(who.timer, 6); who.serious = broken === 'serious'; const out = { off: !v.model.rider, aboard: d.aboard }; let t = 0, rider = null;
+  for (; t < 50; t += 0.25) { T.pump(15, 1 / 60, false); for (const q of T.traffic) if (q !== d) q.waiting = true; if (who.state === 'up' && !out.up) out.up = t; if (v.fall?.raised > 0 && !out.lifts) out.lifts = t; if (d.aboard && !out.rides) out.rides = t; if (out.rides && t > out.rides + 14) break; }
+  const r = v.model.rider; Object.assign(out, { state: who.state, rider: !!r, seat: r && [r.position.y, r.position.z, r.rotation.x].map((n) => +n.toFixed(2)), aboard: d.aboard, kmh: Math.round(v.speed * 3.6), went: Math.round(Math.hypot(v.x - p.x, v.z - p.z)), lateral: +v.lateral.toFixed(1), home: +K.layout.home(v.trackIndex, way).toFixed(1), walkers: T.walkers.length, fell: v.fell });
+  window.result = out; window.done = true; })();

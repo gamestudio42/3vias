@@ -540,8 +540,9 @@ export function seatRider(figure: THREE.Group): void {
   }
   for (const arm of [armR, armL]) {
     if (!arm) continue;
-    arm.rotation.set(-1.0, 0, arm.position.x < 0 ? 0.15 : -0.15);
-    (arm.userData.joint as THREE.Object3D | undefined)?.rotation.set(-0.45, 0, 0);
+    // The hands on the grips: the arms nearly straight, down to the bars.
+    arm.rotation.set(-0.98, 0, arm.position.x < 0 ? -0.02 : 0.02);
+    (arm.userData.joint as THREE.Object3D | undefined)?.rotation.set(-0.06, 0, 0);
   }
   // Leaning a little over the tank, looking ahead.
   const [head] = figure.children;

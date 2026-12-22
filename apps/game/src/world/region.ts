@@ -116,6 +116,16 @@ export const TOWNS: readonly Town[] = [
 
 /** The patrol's post, where the owner marked it: on the main highway, south of Franco. */
 export const POLICE_POST: Point = [611, 153];
+/**
+ * The post the sergeant is given in the second act (owner, 21/12: a place of its own): km 15 of the
+ * same highway, between Bordoski and Jardinal, near the dirt road.
+ */
+export const SECOND_POST: Point = [472.21, 567.96];
+/**
+ * Which post the game is played from, and the finished one that stands elsewhere on the map, if any.
+ * main.ts sets it before the roads are built, and it holds until the page reloads.
+ */
+export const posts: { own: Point; former: Point | null } = { own: POLICE_POST, former: null };
 
 /** A map point in the world, metres. */
 export function toWorld([x, y]: Point): { x: number; z: number } {

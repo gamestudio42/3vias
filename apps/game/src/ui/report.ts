@@ -11,6 +11,8 @@ export interface ShiftSummary {
   reputations: [string, number, number][];
   notes: string[];
   next: string;
+  /** A second way on (in the campaign's first act: home for the night). */
+  other?: { label: string; act: () => void };
 }
 
 const STYLE = `
@@ -38,6 +40,7 @@ const STYLE = `
 export class ShiftReport {
   private readonly element: HTMLDivElement;
   private done: (() => void) | null = null;
+  private other: (() => void) | null = null;
 
   constructor() {
     const style = document.createElement('style');
@@ -47,7 +50,8 @@ export class ShiftReport {
     this.element.id = 'report';
     document.body.appendChild(this.element);
     this.element.addEventListener('click', (event) => {
-      if ((event.target as HTMLElement).closest('button')) this.close();
+      const button = (event.target as HTMLElement).closest('button');
+      if (button) this.close(button.dataset.other !== undefined);
     });
     window.addEventListener(
       'keydown',
@@ -55,6 +59,7 @@ export class ShiftReport {
         if (!this.open) return;
         event.stopImmediatePropagation();
         if (event.code === 'Enter' || event.code === 'Space') this.close();
+        else if (event.code === 'KeyC' && this.other) this.close(true);
       },
       { capture: true },
     );
@@ -66,6 +71,7 @@ export class ShiftReport {
 
   show(summary: ShiftSummary, done: () => void): void {
     this.done = done;
+    this.other = summary.other?.act ?? null;
     const bar = ([name, value, change]: [string, number, number]): string => {
       const width = Math.max(0, Math.min(100, value)) * 2;
       const sign = change > 0 ? `<span class="up">+${change}</span>` : change < 0 ? `<span class="down">${change}</span>` : '<span>0</span>';
@@ -77,13 +83,16 @@ export class ShiftReport {
       `<table>${summary.rows.map(([a, b]) => `<tr><td>${a}</td><td>${b}</td></tr>`).join('')}</table>` +
       `<div class="rep"><b>REPUTAÇÃO</b>${summary.reputations.map(bar).join('')}</div>` +
       (summary.notes.length ? `<div class="notes">${summary.notes.map((n) => `· ${n}`).join('<br>')}</div>` : '') +
-      `<button>${summary.next} (Enter)</button></div>`;
+      `<button>${summary.next} (Enter)</button>` +
+      (summary.other ? `<button data-other>${summary.other.label} (C)</button>` : '') +
+      '</div>';
     this.element.style.display = 'flex';
   }
 
-  private close(): void {
-    const done = this.done;
+  private close(other = false): void {
+    const done = other ? this.other : this.done;
     this.done = null;
+    this.other = null;
     this.element.style.display = 'none';
     done?.();
   }

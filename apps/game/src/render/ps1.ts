@@ -56,7 +56,11 @@ const PROJECT = `
   mvPosition = instanceMatrix * mvPosition;
   #endif
   mvPosition = modelMatrix * mvPosition;
-  if (uLandOn > 0.5) mvPosition.y += textureLod(uLand, (mvPosition.xz - uLandFrame.xy) * uLandFrame.zw, 0.0).r - uLandBase;
+  vec2 landAt = mvPosition.xz;
+  #if defined(LAND_AT_FOOT) && defined(USE_INSTANCING)
+  landAt = (modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xz;
+  #endif
+  if (uLandOn > 0.5) mvPosition.y += textureLod(uLand, (landAt - uLandFrame.xy) * uLandFrame.zw, 0.0).r - uLandBase;
   mvPosition = viewMatrix * mvPosition;
   gl_Position = projectionMatrix * mvPosition;`;
 
@@ -74,6 +78,15 @@ export function onLand<T extends THREE.Material>(material: T): T {
       'uniform sampler2D uLand;\nuniform vec4 uLandFrame;\nuniform float uLandBase;\nuniform float uLandOn;\n' + shader.vertexShader.replace('#include <project_vertex>', PROJECT);
   };
   material.customProgramCacheKey = () => `land ${key}`;
+  return material;
+}
+
+/**
+ * Each instance goes up whole, by the land under its own origin: for a tree's crown, metres wide,
+ * which would otherwise lean with the slope and come off its trunk.
+ */
+export function atFoot<T extends THREE.Material>(material: T): T {
+  material.defines = { ...material.defines, LAND_AT_FOOT: '' };
   return material;
 }
 
@@ -143,7 +156,8 @@ export function ps1Material(color: THREE.ColorRepresentation, pull = 0): THREE.M
           '\n  // Only in front of the camera: snapping a vertex behind it (w <= 0) tears big triangles.\n  if (gl_Position.w > 0.0) gl_Position.xy = floor(gl_Position.xy / gl_Position.w * uSnap + 0.5) / uSnap * gl_Position.w;',
       );
   };
-  // Pulled materials compile to a different shader.
+  // Pulled materials compile to a different shader (and stay out of a baked mesh: car.ts).
+  material.userData.pull = pull;
   material.customProgramCacheKey = () => `ps1-pull-${pull}`;
   return onLand(material);
 }

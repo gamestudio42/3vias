@@ -19,6 +19,10 @@ export interface Victim {
   readonly figure: THREE.Object3D;
   readonly shirt: string;
   readonly serious: boolean;
+  /** Gets up only once they have stopped sliding. */
+  waitsToStop?: boolean;
+  /** Puts them back astride the motorcycle they fell from, once it stands (traffic only). */
+  remount?: { driver: unknown; sit: () => void };
   state: VictimState;
   /** Seconds left: until death (serious) or until getting up (light). */
   timer: number;
@@ -53,9 +57,8 @@ export class Victims {
     private readonly layer: HTMLElement,
   ) {}
 
-  /** A person who was just thrown (`speed` m/s when it happened) becomes a casualty. */
-  add(piece: Piece, speed: number, shirt: string): Victim {
-    const serious = speed > 9 || Math.random() < 0.25;
+  /** A person who was just thrown (`speed` m/s when it happened) becomes a casualty; how badly hurt follows from it unless told. */
+  add(piece: Piece, speed: number, shirt: string, serious = speed > 9 || Math.random() < 0.25): Victim {
     const material = onLand(new THREE.MeshBasicMaterial({ color: serious ? COLORS.serious : COLORS.light, fog: false }));
     const marker = new THREE.Group();
     marker.add(new THREE.Mesh(CROSS, material), new THREE.Mesh(CROSS_UP, material));
@@ -114,6 +117,12 @@ export class Victims {
     return true;
   }
 
+  die(victim: Victim): void {
+    victim.state = 'dead';
+    victim.marker.visible = false;
+    victim.label.style.display = 'none';
+  }
+
   /** The ambulance took them: off the road. */
   remove(victim: Victim): void {
     if (victim.state !== 'dead') this.rescued += 1;
@@ -136,12 +145,10 @@ export class Victims {
       const alive = victim.state !== 'dead';
       if (victim.state === 'down') {
         victim.timer -= dt;
-        if (victim.timer <= 0) {
-          if (victim.serious) {
-            victim.state = 'dead';
-            victim.marker.visible = false;
-            victim.label.style.display = 'none';
-          } else {
+        const still = Math.hypot(victim.piece.velocity.x, victim.piece.velocity.z) < 0.3;
+        if (victim.timer <= 0 && (still || !victim.waitsToStop)) {
+          if (victim.serious) this.die(victim);
+          else {
             victim.state = 'up';
             victim.marker.removeFromParent();
             victim.label.remove();

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { RoadKind } from '../world/layout';
-import { JUNCTIONS, METRES_PER_UNIT, POLICE_POST, toMap, TOWNS } from '../world/region';
+import { JUNCTIONS, METRES_PER_UNIT, posts, toMap, TOWNS } from '../world/region';
 import type { Track } from '../world/track';
 
 /**
@@ -125,12 +125,15 @@ export function drawRegion(g: CanvasRenderingContext2D, track: Track): void {
     g.fillText(name, at[0], y);
   }
 
-  // The police post.
-  g.fillStyle = '#22305a';
-  g.fillRect(POLICE_POST[0] - 24, POLICE_POST[1] - 6, 24, 12);
-  g.fillStyle = '#f2c230';
+  // The police posts: the player's, and in greyer blue the one he left.
   g.font = 'bold 9px "Courier New", monospace';
-  g.fillText('PRB', POLICE_POST[0] - 12, POLICE_POST[1] + 0.5);
+  for (const at of [posts.former, posts.own]) {
+    if (!at) continue;
+    g.fillStyle = at === posts.own ? '#22305a' : '#6a7186';
+    g.fillRect(at[0] - 24, at[1] - 6, 24, 12);
+    g.fillStyle = at === posts.own ? '#f2c230' : '#e4e0d0';
+    g.fillText('PRB', at[0] - 12, at[1] + 0.5);
+  }
 
   // Legend, with how much there is of each.
   g.textAlign = 'left';

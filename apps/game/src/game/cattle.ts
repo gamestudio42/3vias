@@ -34,8 +34,23 @@ export class Cow {
     };
     part(0.75, 0.75, 1.7, hide, 0, 1.05, 0);
     part(0.5, 0.42, 0.62, patch, 0.14, 1.2, -0.2);
-    part(0.4, 0.42, 0.55, hide, 0, 1.25, 1.05);
-    part(0.42, 0.08, 0.1, ps1Material('#d8d2c0'), 0, 1.5, 1.0);
+    part(0.5, 0.4, 0.5, patch, -0.14, 1.05, 0.42);
+    // The hump, the neck, a head that narrows to the muzzle, ears, horns, eyes; the tail and the udder.
+    part(0.34, 0.2, 0.42, hide, 0, 1.5, 0.55);
+    part(0.36, 0.46, 0.5, hide, 0, 1.22, 0.98).rotation.x = -0.35;
+    part(0.34, 0.36, 0.36, hide, 0, 1.42, 1.28);
+    part(0.26, 0.24, 0.24, ps1Material('#c89a88'), 0, 1.33, 1.54);
+    const horn = ps1Material('#d8d2c0');
+    const dark = ps1Material('#14100e');
+    for (const side of [-1, 1]) {
+      part(0.2, 0.1, 0.05, patch, side * 0.26, 1.46, 1.16).rotation.z = side * -0.35;
+      part(0.05, 0.2, 0.05, horn, side * 0.16, 1.67, 1.18).rotation.z = side * -0.45;
+      part(0.02, 0.06, 0.06, dark, side * 0.175, 1.48, 1.36);
+      part(0.03, 0.05, 0.02, dark, side * 0.07, 1.36, 1.665);
+    }
+    part(0.05, 0.7, 0.05, hide, 0, 1.0, -0.88);
+    part(0.1, 0.18, 0.08, patch, 0, 0.6, -0.88);
+    part(0.3, 0.14, 0.32, ps1Material('#d8a898'), 0, 0.64, -0.4);
     for (const [lx, lz] of [
       [-0.25, 0.6],
       [0.25, 0.6],

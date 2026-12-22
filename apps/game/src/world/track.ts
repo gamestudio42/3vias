@@ -70,6 +70,9 @@ const isKind = (stop: Road['through'][number]): stop is { kind: RoadKind } => ty
  * physics and the traffic ask every step: where on which road am I, how far from the
  * centre, on what surface. A search near the last answer keeps it cheap.
  */
+/** The drainage ditch beside a highway: from past the verge's worn earth, m. */
+export const DITCH = { from: 1.4, width: 2, depth: 0.6 } as const;
+
 export class Track {
   /** The last sample. */
   readonly count: number;
@@ -313,6 +316,29 @@ export class Track {
   flare(index: number): number {
     return this.flares[this.clamp(index)] ?? 0;
   }
+
+  /** Where the drainage ditches run (road.ts planDitches): bit 1 on the right, bit 2 on the left. */
+  ditches: Uint8Array | null = null;
+  ditch(index: number, side: number): boolean {
+    return ((this.ditches?.[this.clamp(index)] ?? 0) & (side > 0 ? 1 : 2)) !== 0;
+  }
+  /** Metres from the centre line to where the grass starts on a side: the lanes, the flare, the shoulder. */
+  verge(index: number, side: number): number {
+    return this.layout.edge(index, side) + this.flare(index) + this.layout.shoulder(index);
+  }
+  /**
+   * How the ground rises across a ditch at a spot (height per metre of lateral, + toward the
+   * right), 0 off one. A V 2 m wide and 0.6 m deep, past the strip of worn earth.
+   */
+  ditchSlope(index: number, lateral: number): number {
+    const side = lateral >= 0 ? 1 : -1;
+    if (!this.ditch(index, side)) return 0;
+    const into = Math.abs(lateral) - this.verge(index, side) - DITCH.from;
+    if (into < 0 || into > DITCH.width) return 0;
+    const steep = DITCH.depth / (DITCH.width / 2);
+    // Falling on the near half, rising on the far one; on the left, right is inward.
+    return (into < DITCH.width / 2 ? -steep : steep) * side;
+  }
   drawn(index: number): boolean {
     return ((this.cuts[this.clamp(index)] ?? 0) & 1) === 0;
   }
@@ -442,6 +468,21 @@ export class Track {
     }
     if (surface !== 'asphalt' && this.inYard(x, z)) surface = 'asphalt';
     return { index: best, lateral, surface };
+  }
+
+  /**
+   * Ground kept clear of whatever grows: the post's lot and its material yard, as they lie on the
+   * land (the road may bend beside them). Whoever lays one adds it before the roadside is rebuilt.
+   */
+  readonly clearings: { x: number; z: number; heading: number; halfWidth: number; halfLength: number }[] = [];
+
+  /** On one of the clearings, or within `margin` metres of it. */
+  inClearing(x: number, z: number, margin: number): boolean {
+    return this.clearings.some((one) => {
+      const [dx, dz] = [x - one.x, z - one.z];
+      const [sin, cos] = [Math.sin(one.heading), Math.cos(one.heading)];
+      return Math.abs(dx * cos - dz * sin) < one.halfWidth + margin && Math.abs(dx * sin + dz * cos) < one.halfLength + margin;
+    });
   }
 
   private inYard(x: number, z: number): boolean {

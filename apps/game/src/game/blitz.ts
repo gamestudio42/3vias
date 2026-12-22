@@ -70,11 +70,15 @@ const MODEL: Record<VehicleKind, string> = {
   van: 'perua',
   suv: 'utilitário',
   dually: 'caminhonete',
+  beetle: 'besouro',
+  wagon: 'perua',
+  notch: 'sedã',
   truck: 'caminhão',
   bus: 'ônibus',
   moto: 'motocicleta 125',
+  policeMoto: 'motocicleta 750',
 };
-const NEEDS: Record<VehicleKind, string> = { patrol: 'B', hatch: 'B', sedan: 'B', van: 'B', suv: 'B', dually: 'B', truck: 'C', bus: 'D', moto: 'A' };
+const NEEDS: Record<VehicleKind, string> = { patrol: 'B', hatch: 'B', sedan: 'B', van: 'B', suv: 'B', dually: 'B', beetle: 'B', wagon: 'B', notch: 'B', truck: 'C', bus: 'D', moto: 'A', policeMoto: 'A' };
 
 const pick = <T>(list: readonly T[]): T => list[Math.floor(Math.random() * list.length)]!;
 const digits = (count: number): string => Array.from({ length: count }, () => Math.floor(Math.random() * 10)).join('');
@@ -165,7 +169,7 @@ export function required(papers: Papers): { hold: boolean; arrest: boolean } {
 }
 
 /** Shows the papers; calls `decide` once, when the officer chooses. */
-export function showPapers(panel: HTMLElement, papers: Papers, decide: (verdict: Verdict) => void): void {
+export function showPapers(panel: HTMLElement, papers: Papers, decide: (verdict: Verdict) => void, hunch = ''): void {
   const licence = papers.licence
     ? `<div class="doc">
         <h4>CARTEIRA DE HABILITAÇÃO</h4>
@@ -180,6 +184,7 @@ export function showPapers(panel: HTMLElement, papers: Papers, decide: (verdict:
     .join('');
   panel.innerHTML = `
     <div class="say">“${papers.line}”</div>
+    ${hunch ? `<div class="hunch" style="margin:6px 0;font-weight:bold;color:#8a4a10">${hunch}</div>` : ''}
     <div class="docs">
       ${licence}
       <div class="doc">
@@ -269,6 +274,21 @@ export function showPapers(panel: HTMLElement, papers: Papers, decide: (verdict:
     if (number >= 1 && number <= 7) toggle(panel.querySelectorAll<HTMLInputElement>('.auto > label input')[number - 1]);
   };
   window.addEventListener('keydown', onKey, true);
+}
+
+/** Where a good nose for trouble tells the officer to look, without saying what is wrong. */
+const HUNCH: Record<Issue, string> = {
+  expired: 'olha bem essa carteira',
+  unlicensed: 'essa história da carteira está mal contada',
+  overdue: 'confere o ano do licenciamento',
+  plate: 'confere a placa de novo',
+  category: 'olha bem essa carteira',
+  cargo: 'essa carga não me cheira bem',
+  drunk: 'esse bafo aí... passa o bafômetro',
+};
+export function hunchOf(papers: Papers): string {
+  const issue = papers.issues[0];
+  return issue ? HUNCH[issue] : 'não tem nada estranho aqui';
 }
 
 /** Right when the ticket names exactly what is wrong. */

@@ -7,6 +7,7 @@
  */
 
 import { BASE_URL } from '../env';
+import type { Figures } from '../game/bench';
 import changelog from '../../../../CHANGELOG.md?raw';
 import readme from '../../../../docs/LEIA-ME.md?raw';
 import { markdownToHtml, newestVersion } from './markdown';
@@ -59,12 +60,22 @@ export function saveOptions(options: MenuOptions): void {
   localStorage.setItem(OPTIONS_KEY, JSON.stringify(options));
 }
 
+/** How the figures slide from one vehicle's to the next's. */
+const SLIDE: KeyframeAnimationOptions = { duration: 380, easing: 'cubic-bezier(0.2, 0.8, 0.3, 1)' };
+
 export interface MenuHooks {
   hasSave(): boolean;
   /** Closes the menu and plays on. */
   play(): void;
   /** Wipes the saved game and starts a fresh one, in the campaign or in free play. */
   fresh(mode: 'campanha' | 'livre'): void;
+  /** Starts a racha (a test, not saved) in one of these cars. */
+  racha(id: string, awd: boolean): void;
+  racers: readonly { id: string; maker: string; name: string; type: string; emblem: number; signature: number | null }[];
+  /** What a vehicle does, measured on the game's physics; a 4x4 with its front axle in or out. */
+  figures(id: string, awd: boolean): Figures;
+  /** The car of the last racha, to open the choice on. */
+  lastRacer(): string | null;
   /** Whether the campaign can be started (it is still being tested). */
   campaign: boolean;
   /** Saves, from the pause menu. */
@@ -74,7 +85,7 @@ export interface MenuHooks {
   version: string;
 }
 
-type Screen = 'title' | 'pause' | 'options' | 'controls' | 'confirm' | 'mode' | 'credits' | 'news' | 'about';
+type Screen = 'title' | 'pause' | 'options' | 'controls' | 'confirm' | 'mode' | 'racha' | 'credits' | 'news' | 'about';
 
 interface Item {
   label: string;
@@ -91,6 +102,14 @@ export class GameMenu {
   private screen: Screen = 'title';
   private back: Screen = 'title';
   private selected = 0;
+  /** The car chosen in the racha's row. */
+  private racer = 0;
+  /** The 4x4s race with all four wheels engaged (4 on the choice, as at the wheel). */
+  private awd = true;
+  private readonly sheets = new Map<string, Figures>();
+  /** Where the bars and the chart's mark stood last, to slide from. */
+  private readonly bars = new Map<string, number>();
+  private mark: { x: number; y: number } | null = null;
   private items: Item[] = [];
   private readonly root: HTMLDivElement;
   private readonly logo: HTMLDivElement;
@@ -117,15 +136,15 @@ export class GameMenu {
       #menu .art { display: block; width: min(680px, 86vw); height: auto; margin: 0 auto -6px; user-select: none;
         filter: drop-shadow(0 6px 18px rgb(0 0 0 / 70%)); }
       #menu .sub { margin-top: 26px; font-size: 15px; letter-spacing: 5px; color: #d8b23a; text-align: center; }
-      #menu .panel { width: min(520px, 92vw); box-sizing: border-box; background: rgb(30 28 24 / 88%); border: 2px solid #5a4e3a; padding: 14px 18px; }
-      #menu .panel.wide { width: min(800px, 94vw); }
+      #menu .panel { width: min(520px, 92vw); height: 316px; display: flex; flex-direction: column; box-sizing: border-box; background: rgb(30 28 24 / 88%); border: 2px solid #5a4e3a; padding: 14px 18px; }
+      #menu .panel.wide { width: min(800px, 94vw); height: auto; }
       #menu .panel h2 { margin: 0 0 10px; font-size: 14px; letter-spacing: 3px; color: #d8b23a; font-weight: bold; }
       #menu .item { display: flex; justify-content: space-between; gap: 24px; padding: 5px 10px; cursor: pointer; font-size: 16px; }
       #menu .item.sel { background: #e9e3d2; color: #1e1c18; }
       #menu .item.off { color: #6e6658; cursor: default; }
       #menu .item .val { color: #d8b23a; }
       #menu .item.sel .val { color: #7a2a24; }
-      #menu .hint { min-height: 16px; margin-top: 8px; font-size: 12px; color: #a89e8a; }
+      #menu .hint { margin-top: auto; padding-top: 8px; height: 32px; font-size: 12px; line-height: 16px; color: #a89e8a; overflow: hidden; }
       #menu pre { margin: 0; font: 13px/1.6 'Courier New', monospace; white-space: pre-wrap; color: #e9e3d2; max-height: 62vh; max-width: 760px; overflow: auto; }
       #menu .doc { max-height: 64vh; overflow: auto; font: 14px/1.55 'Courier New', monospace; padding-right: 10px; margin-bottom: 10px; }
       #menu .doc h1 { display: none; }
@@ -136,6 +155,36 @@ export class GameMenu {
       #menu .doc ul { margin: 4px 0 8px; padding-left: 20px; }
       #menu .doc li { margin: 2px 0; }
       #menu .doc code { color: #a89e8a; }
+      /* The racha's row of cars: the picture behind is the menu, and nothing of the game shows over it. */
+      #menu.picking { background: none; justify-content: flex-end; padding-bottom: 44px; box-sizing: border-box; }
+      body.picking > *:not(#view):not(#menu) { visibility: hidden !important; }
+      #menu.picking .panel { width: min(1100px, 96vw); height: auto; display: grid; grid-template-columns: 1fr 400px 170px; column-gap: 22px; }
+      #menu.picking .panel h2 { grid-column: 1 / -1; margin-bottom: 4px; }
+      #menu.picking .panel .hint { grid-column: 1 / -1; height: 16px; padding-top: 4px; }
+      #menu .sheet { grid-column: 2; grid-row: 2 / span 2; align-self: center; display: grid; grid-template-columns: auto 1fr 142px; gap: 5px 12px; align-items: center; font-size: 13px; }
+      #menu .sheet .bar { height: 9px; background: #4a4438; }
+      /* Lit blocks, as on the car sheets of the old racing games. */
+      #menu .sheet .bar i { display: block; height: 100%; background: repeating-linear-gradient(90deg, #d8b23a 0 7px, #1e1c18 7px 9px); }
+      #menu .sheet .bar.plain i { background: repeating-linear-gradient(90deg, #8a8474 0 7px, #1e1c18 7px 9px); }
+      #menu .curve { grid-column: 3; grid-row: 2 / span 2; align-self: center; display: block; width: 170px; height: 140px; }
+      #menu .curve text { font: 11px 'Courier New', monospace; fill: #a89e8a; }
+      #menu .sheet .fact { text-align: right; }
+      @media (max-width: 1000px) {
+        #menu .curve { display: none; }
+        #menu.picking .panel { grid-template-columns: 1fr; }
+        #menu .sheet { grid-column: 1; grid-row: auto; margin-top: 8px; align-self: auto; }
+      }
+      #menu .pick { display: flex; align-items: center; justify-content: space-between; }
+      #menu .pick .arrow { font-size: 34px; line-height: 1; padding: 12px 18px; cursor: pointer; color: #d8b23a; user-select: none; }
+      #menu .pick .arrow:hover { background: #e9e3d2; color: #1e1c18; }
+      #menu .pick .car { display: grid; grid-template-columns: 72px 200px; column-gap: 12px; align-items: center; text-align: center; }
+      #menu .pick .emblem { grid-row: 1 / span 3; width: 72px; height: 72px; background: url('${BASE_URL}marcas.webp'); background-size: 300% 200%; }
+      #menu .pick .maker { font-size: 13px; letter-spacing: 4px; color: #d8b23a; text-transform: uppercase; }
+      #menu .pick .name { width: 200px; height: 75px; background: url('${BASE_URL}modelos.webp'); background-size: 300% 400%; overflow: hidden; text-indent: 100%; white-space: nowrap; }
+      /* A model whose chrome name has not been drawn yet. */
+      #menu .pick .name.plain { background: none; text-indent: 0; font: italic bold 21px/75px Georgia, serif; color: #d8d6ce; }
+      #menu .pick .type { font-size: 13px; color: #a89e8a; }
+      #menu .go { display: flex; justify-content: center; gap: 14px; margin-top: 10px; }
       #menu .footer { position: fixed; bottom: 12px; left: 0; right: 0; text-align: center; font-size: 12px; color: #a89e8a; }
     `;
     document.head.appendChild(style);
@@ -166,9 +215,16 @@ export class GameMenu {
   close(): void {
     this.open = false;
     this.root.classList.remove('open');
+    document.body.classList.remove('picking');
+  }
+
+  /** The car being looked at in the racha's choice; null on any other screen. */
+  get picking(): number | null {
+    return this.open && this.screen === 'racha' ? this.racer : null;
   }
 
   private show(screen: Screen): void {
+    if (screen === 'racha') this.racer = Math.max(0, this.hooks.racers.findIndex((racer) => racer.id === this.hooks.lastRacer()));
     if (screen === 'title' || screen === 'pause') this.back = screen;
     this.screen = screen;
     this.selected = 0;
@@ -194,6 +250,11 @@ export class GameMenu {
               label: 'Novo jogo',
               hint: 'Um posto, três policiais e a rodovia. O jogo salva sozinho ao fim de cada turno.',
               act: () => this.show(saved ? 'confirm' : 'mode'),
+            },
+            {
+              label: 'Racha (teste)',
+              hint: 'De Franco a Ribeirão Negro contra um rival, com a polícia atrás. É um teste: não mexe no jogo salvo.',
+              act: () => this.show('racha'),
             },
             { label: 'Opções', act: () => this.show('options') },
             { label: 'Controles', act: () => this.show('controls') },
@@ -252,16 +313,24 @@ export class GameMenu {
               label: this.hooks.campaign ? 'Campanha' : 'Campanha (em breve)',
               enabled: this.hooks.campaign,
               hint: this.hooks.campaign
-                ? 'O posto começa vazio e a verba é curta: você constrói, contrata e compra (a JC 20 guincho, na garagem).'
+                ? 'Sargento novo num posto pronto, com um capitão que ensina o serviço. Depois, a chefia de um posto do zero.'
                 : 'Em breve: a campanha ainda está sendo testada. Começa como auxiliar num posto pronto e depois monta um do zero.',
               act: () => this.hooks.fresh('campanha'),
             },
             {
               label: 'Modo livre',
-              hint: 'O posto já pronto, com tudo dentro, a JC 20 e a JC 20 guincho no pátio da frente.',
+              hint: 'O posto já pronto, com tudo dentro: viatura, moto, a JC 20 e a JC 20 guincho.',
               act: () => this.hooks.fresh('livre'),
             },
             { label: 'Voltar', act: () => this.show('title') },
+          ],
+        };
+      case 'racha':
+        return {
+          title: 'RACHA: ESCOLHA O VEÍCULO',
+          items: [
+            { label: 'Correr', hint: 'Você de vermelho, o rival de azul no mesmo veículo. Não mexe no jogo salvo.', step: (by) => this.pick(by), act: () => this.hooks.racha(this.hooks.racers[this.racer]!.id, this.awd) },
+            { label: 'Voltar', step: (by) => this.pick(by), act: () => this.show('title') },
           ],
         };
       case 'options': {
@@ -348,6 +417,9 @@ export class GameMenu {
     if (!this.usable(this.selected)) this.selected = this.items.findIndex((_, n) => this.usable(n));
     this.logo.style.display = this.screen === 'title' || this.screen === 'confirm' || this.screen === 'mode' ? 'block' : 'none';
     this.panel.innerHTML = '';
+    const picking = this.screen === 'racha';
+    this.root.classList.toggle('picking', picking);
+    document.body.classList.toggle('picking', picking);
     // One fixed width for the menus (owner, 21/12: it should not grow and shrink with the options);
     // the reading screens (controls, news, about) get a wider fixed one.
     this.panel.classList.toggle('wide', this.screen === 'controls' || this.screen === 'news' || this.screen === 'about');
@@ -369,6 +441,12 @@ export class GameMenu {
       pre.style.marginBottom = '10px';
       this.panel.appendChild(pre);
     }
+    if (picking) this.panel.appendChild(this.pickRow());
+    const list = picking ? document.createElement('div') : this.panel;
+    if (picking) {
+      list.className = 'go';
+      this.panel.append(list, this.sheet(), this.curve());
+    }
     this.items.forEach((item, n) => {
       const row = document.createElement('div');
       row.className = `item${n === this.selected ? ' sel' : ''}${this.usable(n) ? '' : ' off'}`;
@@ -376,7 +454,7 @@ export class GameMenu {
       label.textContent = item.label;
       const value = document.createElement('span');
       value.className = 'val';
-      value.textContent = item.step ? `◀ ${this.value(item.label)} ▶` : this.value(item.label);
+      value.textContent = item.step && !picking ? `◀ ${this.value(item.label)} ▶` : this.value(item.label);
       row.append(label, value);
       row.addEventListener('mouseenter', () => {
         if (!this.usable(n) || this.selected === n) return;
@@ -396,13 +474,138 @@ export class GameMenu {
         } else item.act?.();
         if (this.open) this.render();
       });
-      this.panel.appendChild(row);
+      list.appendChild(row);
     });
     const hint = document.createElement('div');
     hint.className = 'hint';
     hint.textContent = this.items[this.selected]?.hint ?? '';
     this.panel.appendChild(hint);
-    this.footer.textContent = `${this.hooks.version} · ↑↓ escolhe · Enter confirma · ←→ ajusta · Esc volta`;
+    this.footer.textContent = picking
+      ? `${this.hooks.version} · ←→ passa de veículo · Enter corre · Esc volta`
+      : `${this.hooks.version} · ↑↓ escolhe · Enter confirma · ←→ ajusta · Esc volta`;
+  }
+
+  /** On to the next vehicle in the racha's row, round from the last to the first. */
+  private pick(by: number): void {
+    const count = this.hooks.racers.length;
+    this.racer = (this.racer + by + count) % count;
+  }
+
+  private switchAwd(): void {
+    if (this.figures(this.hooks.racers[this.racer]!.id).drive !== '4x4') return;
+    this.awd = !this.awd;
+    this.render();
+  }
+
+  private figures(id: string): Figures {
+    const key = `${id} ${this.awd}`;
+    let f = this.sheets.get(key);
+    if (!f) {
+      f = this.hooks.figures(id, this.awd);
+      // Only a 4x4 changes with the switch.
+      for (const awd of f.drive === '4x4' ? [this.awd] : [true, false]) this.sheets.set(`${id} ${awd}`, f);
+    }
+    return f;
+  }
+
+  /**
+   * Every vehicle by top speed (across) and pull (up), the chosen one lit, and the line through
+   * those nobody beats at both (owner, 21/12: the trade-off of the old racing games).
+   */
+  private curve(): SVGSVGElement {
+    const spots = this.hooks.racers.map(({ id }) => {
+      const f = this.figures(id);
+      return { x: 14 + ((f.top - 90) / 110) * 146, y: 118 - (Math.sqrt(4.5 / f.to80) - 0.3) * 150 };
+    });
+    const best = spots.filter((a) => !spots.some((b) => b !== a && b.x >= a.x && b.y <= a.y)).sort((a, b) => a.x - b.x);
+    const box = document.createElement('div');
+    const dots = spots.map((s, n) => (n === this.racer ? '' : `<rect x="${s.x - 2.5}" y="${s.y - 2.5}" width="5" height="5" fill="#8a8474"/>`)).join('');
+    const me = spots[this.racer]!;
+    box.innerHTML = `<svg class="curve" viewBox="0 0 170 140"><path d="M8 4V122H166" fill="none" stroke="#5a4e3a" stroke-width="2"/>
+      <polyline points="${best.map((s) => `${s.x},${s.y}`).join(' ')}" fill="none" stroke="#d8b23a" stroke-dasharray="4 3"/>${dots}
+      <rect class="me" x="${me.x - 4.5}" y="${me.y - 4.5}" width="9" height="9" fill="#e0705a" stroke="#e9e3d2"/>
+      <text x="14" y="12">arranque ▲</text><text x="166" y="136" text-anchor="end">velocidade ▶</text></svg>`;
+    const from = this.mark;
+    this.mark = me;
+    if (from) box.querySelector('.me')!.animate([{ transform: `translate(${from.x - me.x}px, ${from.y - me.y}px)` }, { transform: 'none' }], SLIDE);
+    return box.firstElementChild as SVGSVGElement;
+  }
+
+  /** The chosen vehicle's figures, each with a bar: longer is better, except the weight's. */
+  private sheet(): HTMLDivElement {
+    const f = this.figures(this.hooks.racers[this.racer]!.id);
+    const say = (value: number, digits = 0): string => value.toLocaleString('pt-BR', { minimumFractionDigits: digits, maximumFractionDigits: digits });
+    // The stop as a deceleration, in g, so 80 and 100 km/h compare.
+    const bite = (f.sprintTo / 3.6) ** 2 / (2 * f.stop * 9.81);
+    const sheet = document.createElement('div');
+    sheet.className = 'sheet';
+    for (const [label, share, fact, plain] of [
+      ['Aceleração', Math.sqrt(4.5 / f.to80), f.sprint === null ? `não chega a ${f.sprintTo}` : `0 a ${f.sprintTo} em ${say(f.sprint, 1)} s`],
+      ['Velocidade final', f.top / 195, `${say(f.top)} km/h`],
+      ['Aderência', (f.grip - 0.5) / 0.52, `${say(f.grip, 2)} g`],
+      ['Freio', (bite - 0.35) / 0.6, `${f.sprintTo} a 0 em ${say(f.stop)} m`],
+      ['Resistência', (f.tough - 0.4) / 1.15, `${say(f.tough * 100)}%`],
+      ['Tração', null, f.drive === '4x4' ? `4x4 ${this.awd ? 'ligado' : 'desligado'} (4)` : f.drive],
+      ['Peso', Math.sqrt(f.mass / 12500), `${say(f.mass)} kg`, true],
+    ] as [string, number | null, string, boolean?][]) {
+      const name = document.createElement('span');
+      name.textContent = label;
+      const bar = document.createElement('div');
+      if (share !== null) {
+        bar.className = plain ? 'bar plain' : 'bar';
+        const fill = document.createElement('i');
+        const width = Math.round(Math.max(0.05, Math.min(1, share)) * 100);
+        const from = this.bars.get(label);
+        this.bars.set(label, width);
+        fill.style.width = `${width}%`;
+        if (from !== undefined && from !== width) fill.animate([{ width: `${from}%` }, { width: `${width}%` }], SLIDE);
+        bar.appendChild(fill);
+      }
+      const value = document.createElement('span');
+      value.className = 'fact';
+      value.textContent = fact;
+      if (label === 'Tração' && f.drive === '4x4') {
+        value.style.cursor = 'pointer';
+        value.style.color = this.awd ? '#ffb020' : '#a89e8a';
+        value.addEventListener('click', () => this.switchAwd());
+      }
+      sheet.append(name, bar, value);
+    }
+    return sheet;
+  }
+
+  /** The chosen vehicle's maker, name and type, between the two arrows. */
+  private pickRow(): HTMLDivElement {
+    const racer = this.hooks.racers[this.racer]!;
+    const row = document.createElement('div');
+    row.className = 'pick';
+    const car = document.createElement('div');
+    car.className = 'car';
+    const emblem = document.createElement('div');
+    emblem.className = 'emblem';
+    emblem.style.backgroundPosition = `${(racer.emblem % 3) * 50}% ${racer.emblem < 3 ? 0 : 100}%`;
+    car.appendChild(emblem);
+    for (const [name, text] of [['maker', racer.maker], ['name', racer.name], ['type', `${racer.type} · ${this.racer + 1} de ${this.hooks.racers.length}`]] as const) {
+      const line = document.createElement('div');
+      line.className = name;
+      line.textContent = text;
+      // The name is its chrome signature; the text stays under it for whoever cannot see the picture.
+      if (name === 'name' && racer.signature === null) line.classList.add('plain');
+      else if (name === 'name') line.style.backgroundPosition = `${(racer.signature! % 3) * 50}% ${(Math.floor(racer.signature! / 3) * 100) / 3}%`;
+      car.appendChild(line);
+    }
+    const arrow = (text: string, by: number): HTMLDivElement => {
+      const button = document.createElement('div');
+      button.className = 'arrow';
+      button.textContent = text;
+      button.addEventListener('click', () => {
+        this.pick(by);
+        this.render();
+      });
+      return button;
+    };
+    row.append(arrow('◀', -1), car, arrow('▶', 1));
+    return row;
   }
 
   private usable(n: number): boolean {
@@ -455,6 +658,9 @@ export class GameMenu {
       case 'Space':
         if (item && this.usable(this.selected)) (item.act ?? (() => item.step?.(1)))();
         break;
+      case 'Digit4':
+        if (this.screen === 'racha') this.switchAwd();
+        return;
       case 'Escape':
         if (this.screen === 'pause') this.hooks.play();
         else if (this.screen !== 'title') this.show(this.back);

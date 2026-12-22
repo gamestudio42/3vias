@@ -30,6 +30,10 @@ export interface Piece {
   turn: number;
   /** Lying still: skipped until something pushes it. */
   resting: boolean;
+  /** A person sliding along on their back beside a fallen motorcycle: the friction of leather on the road. */
+  sliding?: number;
+  /** What it was just thrown from, which does not run it over on the way, and until when (Debris.time). */
+  from?: { source: unknown; until: number };
 }
 
 const BOUNCE: Record<PieceKind, number> = { chunk: 0.3, panel: 0.25, wheel: 0.45, shard: 0.15, person: 0.2 };
@@ -54,7 +58,7 @@ export class Debris {
   readonly pieces: Piece[] = [];
   /** Metal sliding fast on the road: the caller throws sparks there. */
   onScrape: ((x: number, z: number, vx: number, vz: number) => void) | null = null;
-  private time = 0;
+  time = 0;
 
   constructor(private readonly scene: THREE.Scene) {}
 
@@ -129,7 +133,7 @@ export class Debris {
           // A wheel that lands with speed stands up and rolls.
           if (piece.kind === 'wheel' && flat > 3.5 && !piece.rolling) piece.rolling = true;
         }
-        const friction = piece.rolling ? 0.6 : FRICTION[piece.kind];
+        const friction = piece.rolling ? 0.6 : (piece.sliding ?? FRICTION[piece.kind]);
         const slow = Math.exp(-friction * dt);
         velocity.x *= slow;
         velocity.z *= slow;
@@ -152,7 +156,7 @@ export class Debris {
       if (!grounded) continue;
       if (piece.person) {
         // A person comes to rest lying on the ground.
-        if (flat < 0.3 && rate < 0.3) {
+        if (piece.sliding || (flat < 0.3 && rate < 0.3)) {
           mesh.rotation.x += (Math.PI / 2 - mesh.rotation.x) * Math.min(1, dt * 3);
           mesh.rotation.z += (0 - mesh.rotation.z) * Math.min(1, dt * 3);
         }

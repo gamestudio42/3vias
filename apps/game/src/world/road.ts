@@ -1,13 +1,14 @@
 import * as THREE from 'three';
 import { RNG } from '@tres-vias/kernel';
-import { flatMaterial, groundMaterial, onLand, ps1Material } from '../render/ps1';
+import { atFoot, flatMaterial, groundMaterial, onLand, ps1Material } from '../render/ps1';
+import { BLOCK, CROWN_FORK, capimGeometry, crownGeometry, gumGeometry, type CropBlock, type CropKind } from './crops';
 import { VERGE } from './layout';
 import { markings, type Passing } from './markings';
-import { POLICE_POST, toWorld } from './region';
+import { posts, toWorld, type Point } from './region';
 import { buildRamps } from './ramps';
 import { ribbon, type Range } from './ribbon';
 import { buildSigns, type Service, type Sign } from './signs';
-import { ROUND, type Track } from './track';
+import { DITCH, ROUND, type Track } from './track';
 
 /** The flat layers draw first, in a fixed order, and write no depth (see ribbon.ts). */
 function flatLayer(mesh: THREE.Mesh, layer: number): THREE.Mesh {
@@ -22,16 +23,38 @@ function solid(color: string): THREE.MeshLambertMaterial {
   if (!material) materials.set(color, (material = ps1Material(color)));
   return material;
 }
+/** Leaves: both faces show, each part with its own shade over the colour. */
+let leafy: THREE.MeshLambertMaterial | null = null;
+function leaves(): THREE.MeshLambertMaterial {
+  if (!leafy) {
+    leafy = ps1Material('#ffffff');
+    leafy.vertexColors = true;
+    leafy.side = THREE.DoubleSide;
+  }
+  return leafy;
+}
+/** The same for the crown of a tree, which stands on its trunk whatever the slope. */
+let crowny: THREE.MeshLambertMaterial | null = null;
+function crowns(): THREE.MeshLambertMaterial {
+  if (!crowny) {
+    crowny = atFoot(ps1Material('#ffffff'));
+    crowny.vertexColors = true;
+    crowny.side = THREE.DoubleSide;
+  }
+  return crowny;
+}
 /** Geometry every piece of road uses: not thrown away with one of them. */
 function shared<T extends THREE.BufferGeometry>(geometry: T): T {
   geometry.userData.shared = true;
   return geometry;
 }
-const CANOPY = shared(new THREE.IcosahedronGeometry(2.6, 0));
+const CANOPY = shared(crownGeometry());
 const TRUNK = shared(new THREE.CylinderGeometry(0.22, 0.32, 1, 5));
 const EU_TRUNK = shared(new THREE.CylinderGeometry(0.15, 0.22, 1, 4));
-const EU_CROWN = shared(new THREE.IcosahedronGeometry(1, 0));
-const TUFT = shared(new THREE.IcosahedronGeometry(0.7, 0));
+const EU_CROWN = shared(gumGeometry());
+const TUFT = shared(capimGeometry());
+/** A trimmed garden bush. */
+const BUSH = shared(new THREE.IcosahedronGeometry(0.7, 0));
 const FENCE_POST = shared(new THREE.BoxGeometry(0.14, 1.3, 0.14));
 const MARKER = shared(new THREE.BoxGeometry(0.3, 1.1, 0.3));
 const RAIL_LENGTH = 4;
@@ -100,6 +123,14 @@ export function buildPiece(track: Track, passing: Passing, plan: readonly Sign[]
     // from far off, and so does where the land begins to fall away (owner, 21/12).
     const verge = (metre: number): number => edge(metre) + side * layout.shoulder(metre);
     group.add(ribbon(track, range, verge, (metre) => verge(metre) + side * 1.4, 0, '#5e5034', 1, drawn, 2));
+    // The ditch past it, where there is one: the near side in the light, the far side darker,
+    // muddy at the bottom (track.ditchSlope).
+    const ditch = (metre: number): boolean => drawn(metre) && track.ditch(metre, side);
+    const lip = (metre: number): number => verge(metre) + side * DITCH.from;
+    const bottom = (metre: number): number => lip(metre) + side * (DITCH.width / 2);
+    group.add(ribbon(track, range, lip, (metre) => bottom(metre) - side * 0.25, 0, '#7d6a44', 2, ditch, 2));
+    group.add(ribbon(track, range, (metre) => bottom(metre) - side * 0.25, (metre) => bottom(metre) + side * 0.25, 0, '#24201a', 2, ditch, 2));
+    group.add(ribbon(track, range, (metre) => bottom(metre) + side * 0.25, (metre) => lip(metre) + side * DITCH.width, 0, '#3c3c24', 2, ditch, 2));
     // Two ruts per lane on the dirt road.
     for (const rut of [-0.75, 0.75]) {
       const at = (metre: number): number => layout.home(metre, side) + rut;
@@ -121,10 +152,10 @@ export function buildPiece(track: Track, passing: Passing, plan: readonly Sign[]
   group.add(roadside(track, colliders, range));
   group.add(guardRails(track, colliders, range));
   group.add(buildSigns(track, plan, colliders, range));
-  for (const place of PLACES) {
+  for (const place of places()) {
     const metre = placeAt(track, place);
     if (metre < range.from || metre >= range.to) continue;
-    const build = { station: fuelStation, tyres: tyreShop, police: policePost }[place.kind];
+    const build = { station: fuelStation, tyres: tyreShop, police: policePost, former: formerPost }[place.kind];
     group.add(build(track, metre, place.side, colliders));
   }
   for (const { first, last, closed } of track.strands) {
@@ -161,7 +192,7 @@ function roundabout(track: Track, { x, z, main }: { x: number; z: number; main: 
   }
   const matrix = new THREE.Matrix4();
   const still = new THREE.Quaternion();
-  const bushes = new THREE.InstancedMesh(TUFT, solid('#4a7a35'), 9);
+  const bushes = new THREE.InstancedMesh(BUSH, solid('#4a7a35'), 9);
   for (let slot = 0; slot < 9; slot += 1) {
     const angle = (slot / 9) * Math.PI * 2;
     const size = slot % 2 ? 1.5 : 2.1;
@@ -204,11 +235,19 @@ const PLACES = [
   { kind: 'tyres', code: 'RE-65', along: 0.6, side: 1, half: 12, depth: 20 },
 ] as const;
 
-const placed = new Map<(typeof PLACES)[number], number>();
-function placeAt(track: Track, place: (typeof PLACES)[number]): number {
+/** The post the sergeant left, finished, in the second act. */
+const FORMER = { kind: 'former', code: 'RE-34', along: 0, side: 1, half: 30, depth: 62 } as const;
+type Place = (typeof PLACES)[number] | typeof FORMER;
+function places(): readonly Place[] {
+  return posts.former ? [...PLACES, FORMER] : PLACES;
+}
+
+const placed = new Map<Place, number>();
+function placeAt(track: Track, place: Place): number {
   let metre = placed.get(place);
   if (metre === undefined) {
     if (place.kind === 'police') metre = policeAt(track);
+    else if (place.kind === 'former') metre = sampleAt(track, posts.former!);
     else {
       const { first, last } = track.strands.find(({ code }) => code === place.code)!;
       metre = Math.round(first + (last - first) * place.along);
@@ -220,7 +259,10 @@ function placeAt(track: Track, place: (typeof PLACES)[number]): number {
 
 /** The road sample the police post stands at. */
 export function policeAt(track: Track): number {
-  const { x, z } = toWorld(POLICE_POST);
+  return sampleAt(track, posts.own);
+}
+function sampleAt(track: Track, point: Point): number {
+  const { x, z } = toWorld(point);
   return track.nearest(x, z)!.index;
 }
 
@@ -230,9 +272,34 @@ const SHOULDER = 2.5;
 
 const HIDDEN = new THREE.Matrix4().makeScale(0, 0, 0);
 
+/** Bare ground left round the post's lot and yard before anything grows, m. */
+const CLEARING = 4;
+
 /** Kept clear of trees and fence for what stands there. */
 function cleared(track: Track, metre: number, offset: number): boolean {
-  return PLACES.some((place) => Math.abs(metre - placeAt(track, place)) < place.half && Math.sign(offset) === place.side && Math.abs(offset) < place.depth);
+  if (track.clearings.length) {
+    const at = track.offset(metre, offset);
+    if (track.inClearing(at.x, at.z, CLEARING)) return true;
+  }
+  return places().some((place) => {
+    if (Math.sign(offset) !== place.side) return false;
+    const metres = placeAt(track, place);
+    // The buildings are measured from the road's edge: on a wide highway it all moves out.
+    // The post's material yard lies past the lot, on the side before it (game/works.ts).
+    const half = place.kind === 'police' && metre < metres ? 44 : place.half;
+    return Math.abs(metre - metres) < half && Math.abs(offset) < place.depth + track.layout.edge(metres, place.side) - LANE_WIDTH;
+  });
+}
+
+/** The eucalyptus' grey-green, over the same leaves. */
+let gum: THREE.MeshLambertMaterial | null = null;
+function eucalyptus(): THREE.MeshLambertMaterial {
+  if (!gum) {
+    gum = atFoot(ps1Material('#6b7d4a'));
+    gum.vertexColors = true;
+    gum.side = THREE.DoubleSide;
+  }
+  return gum;
 }
 
 /** What grows beside the road, a field at a time. */
@@ -244,13 +311,17 @@ function cropAt(metre: number, side: number): Crop {
   return CROPS[Math.floor(rng.nextFloat() * CROPS.length)] ?? 'cane';
 }
 
-/** Rows of cane or coffee along the road, past the fence. */
-function field(track: Track, range: Range, side: number, crop: 'cane' | 'coffee', rng: RNG): THREE.Object3D {
+/** Rows of cane or coffee along the road, past the fence, or a pasture's grass, which only shows up close. */
+function field(track: Track, range: Range, side: number, crop: CropKind, rng: RNG): THREE.Object3D {
   const { gap, width, height, rows, colors } =
     crop === 'cane'
       ? { gap: 2.4, width: 1.5, height: 2.3, rows: 30, colors: ['#7d9a3c', '#8aa444', '#6f8c36', '#96a850'] }
-      : { gap: 3.6, width: 1.9, height: 1.7, rows: 20, colors: ['#2f5228', '#365c2c', '#294a26'] };
-  const LONG = 8;
+      : crop === 'coffee'
+        ? { gap: 3.6, width: 1.9, height: 1.7, rows: 20, colors: ['#2f5228', '#365c2c', '#294a26'] }
+        : { gap: 2.6, width: 1, height: 1, rows: 28, colors: ['#8a8f4a', '#9a9a52', '#7a8644', '#a39a5a'] };
+  const LONG = BLOCK;
+  /** Handed to world/crops.ts, which draws the ones near the player plant by plant. */
+  const blocks: CropBlock[] = [];
   const mesh = new THREE.InstancedMesh(ROW, solid('#ffffff'), rows * Math.ceil((range.to - range.from) / LONG));
   const matrix = new THREE.Matrix4();
   const quaternion = new THREE.Quaternion();
@@ -265,7 +336,9 @@ function field(track: Track, range: Range, side: number, crop: 'cane' | 'coffee'
       const x = (a.x + b.x) / 2;
       const z = (a.z + b.z) / 2;
       // Fields leave a margin to any road, and stop where a bend folds the rows together.
-      if (cleared(track, metre, lateral) || !track.clearOf(x, z, 6)) continue;
+      if (cleared(track, metre, lateral) || cleared(track, metre + LONG, lateral) || !track.clearOf(x, z, 6)) continue;
+      // The whole length of the row, not just its ends.
+      if ([0.25, 0.5, 0.75].some((t) => track.inClearing(a.x + (b.x - a.x) * t, a.z + (b.z - a.z) * t, CLEARING))) continue;
       const near = track.nearest(x, z);
       // What lies nearer to another road, or to another part of this one, is that one's field.
       if (near && (near.beyond < VERGE + 9 || track.strand(near.index) !== track.strand(metre) || Math.abs(track.between(metre, near.index)) > LONG * 2)) continue;
@@ -275,10 +348,17 @@ function field(track: Track, range: Range, side: number, crop: 'cane' | 'coffee'
       quaternion.setFromAxisAngle(up, Math.atan2(b.x - a.x, b.z - a.z));
       mesh.setMatrixAt(slot, matrix.compose(new THREE.Vector3(x, tall / 2, z), quaternion, new THREE.Vector3(width, tall, long * (crop === 'cane' ? 1 : 0.94))));
       mesh.setColorAt(slot, color.set(colors[Math.floor(rng.nextFloat() * colors.length)] ?? '#7d9a3c'));
+      const ux = (b.x - a.x) / long;
+      const uz = (b.z - a.z) / long;
+      const past = track.offset(metre, lateral + side);
+      const out = Math.sign((past.x - a.x) * uz - (past.z - a.z) * ux) || 1;
+      blocks.push({ crop, slot, metre, row, side, x, z, ux, uz, ox: uz * out, oz: -ux * out, long, tall });
       slot += 1;
     }
   }
   mesh.count = slot;
+  if (blocks.length) mesh.userData.crops = blocks;
+  if (crop === 'pasture') mesh.visible = false;
   return mesh;
 }
 
@@ -313,12 +393,16 @@ function roadside(track: Track, colliders: Collider[], range: Range): THREE.Grou
   for (const side of [-1, 1]) {
     const crop = crops[side]!;
     if (crop === 'cane' || crop === 'coffee') group.add(field(track, range, side, crop, rng));
+    // Its own stream, so the trees stay where they always stood.
+    else if (crop === 'pasture') group.add(field(track, range, side, crop, new RNG(4200 + from * 2 + (side > 0 ? 1 : 0))));
   }
 
   // Mata: round canopies in several greens, denser away from the road.
   const MATA = Math.round(4000 * share);
-  const canopies = new THREE.InstancedMesh(CANOPY, solid('#ffffff'), MATA);
+  const canopies = new THREE.InstancedMesh(CANOPY, crowns(), MATA);
   const mataTrunks = new THREE.InstancedMesh(TRUNK, solid('#4a3a2a'), MATA);
+  // Only the trees that stand take a place: a hidden one costs the graphics card as much.
+  let trees = 0;
   const greens = ['#2f5a2a', '#3d6b2f', '#4a7a35', '#2a4d2c', '#56813a'];
   for (let index = 0; index < MATA; index += 1) {
     const u = anywhere();
@@ -328,28 +412,31 @@ function roadside(track: Track, colliders: Collider[], range: Range): THREE.Grou
     // Fields have no trees; a pasture has one here and there.
     const crop = crops[side]!;
     if (cleared(track, u, offset) || onRoad() || crop === 'cane' || crop === 'coffee' || (crop === 'pasture' && index % 14 !== 0)) {
-      canopies.setMatrixAt(index, HIDDEN);
-      canopies.setColorAt(index, color.set('#3d6b2f'));
-      mataTrunks.setMatrixAt(index, HIDDEN);
       continue;
     }
     const size = 1.1 + rng.nextFloat() * 1.1;
     const trunk = 2 + rng.nextFloat() * 2.5;
     scale.set(size * (0.9 + rng.nextFloat() * 0.4), size * 0.75, size * (0.9 + rng.nextFloat() * 0.4));
     matrix.compose(point.clone().setY(trunk + 1.6 * size), spin(), scale);
-    canopies.setMatrixAt(index, matrix);
-    canopies.setColorAt(index, color.set(greens[Math.floor(rng.nextFloat() * greens.length)] ?? '#3d6b2f'));
-    matrix.compose(point.clone().setY(trunk / 2 + 0.5), quaternion.identity(), scale.set(1, trunk + 1, 1));
-    mataTrunks.setMatrixAt(index, matrix);
-    colliders.push({ x: point.x, z: point.z, radius: 0.45, mass: Infinity, mesh: mataTrunks, instance: index, alive: true });
+    canopies.setMatrixAt(trees, matrix);
+    canopies.setColorAt(trees, color.set(greens[Math.floor(rng.nextFloat() * greens.length)] ?? '#3d6b2f'));
+    // The trunk goes up to where the crown forks, and is as stout as the crown is wide.
+    const top = trunk + (1.6 + 0.75 * CROWN_FORK) * size;
+    const girth = 0.7 * size;
+    matrix.compose(point.clone().setY(top / 2), quaternion.identity(), scale.set(girth, top, girth));
+    mataTrunks.setMatrixAt(trees, matrix);
+    colliders.push({ x: point.x, z: point.z, radius: 0.45, mass: Infinity, mesh: mataTrunks, instance: trees, alive: true });
+    trees += 1;
   }
+  canopies.count = trees;
+  mataTrunks.count = trees;
   group.add(canopies, mataTrunks);
 
   // Eucalyptus: planted rows parallel to the road, tall pale trunks, narrow crowns.
   const ROWS = rng.nextFloat() < 6 * share ? 1 : 0;
   const PER_ROW = 50;
   const euTrunks = new THREE.InstancedMesh(EU_TRUNK, solid('#c9c2b0'), ROWS * PER_ROW);
-  const euCrowns = new THREE.InstancedMesh(EU_CROWN, solid('#6b7d4a'), ROWS * PER_ROW);
+  const euCrowns = new THREE.InstancedMesh(EU_CROWN, eucalyptus(), ROWS * PER_ROW);
   let eu = 0;
   for (let row = 0; row < ROWS; row += 1) {
     const u0 = anywhere();
@@ -379,23 +466,22 @@ function roadside(track: Track, colliders: Collider[], range: Range): THREE.Grou
 
   // Capim: low yellow-green clumps on the verge.
   const CAPIM = Math.round(700 * share);
-  const capim = new THREE.InstancedMesh(TUFT, solid('#ffffff'), CAPIM);
+  const capim = new THREE.InstancedMesh(TUFT, leaves(), CAPIM);
   const straws = ['#8a8f4a', '#9a9a52', '#7a8644', '#a39a5a'];
+  let tufts = 0;
   for (let index = 0; index < CAPIM; index += 1) {
     const u = anywhere();
     const side = rng.nextFloat() < 0.5 ? -1 : 1;
     const verge0 = side * (verge(u, side) + 0.8 + rng.nextFloat() * 9);
     place(u, verge0);
-    if (cleared(track, u, verge0) || onRoad(1)) {
-      capim.setMatrixAt(index, HIDDEN);
-      capim.setColorAt(index, color.set('#8a8f4a'));
-      continue;
-    }
+    if (cleared(track, u, verge0) || onRoad(1)) continue;
     const size = 0.6 + rng.nextFloat() * 0.9;
-    matrix.compose(point.setY(0.2 * size), spin(), scale.set(size, size * 0.55, size));
-    capim.setMatrixAt(index, matrix);
-    capim.setColorAt(index, color.set(straws[Math.floor(rng.nextFloat() * straws.length)] ?? '#8a8f4a'));
+    matrix.compose(point.setY(0), spin(), scale.set(size, size * 0.8, size));
+    capim.setMatrixAt(tufts, matrix);
+    capim.setColorAt(tufts, color.set(straws[Math.floor(rng.nextFloat() * straws.length)] ?? '#8a8f4a'));
+    tufts += 1;
   }
+  capim.count = tufts;
   group.add(capim);
 
   // Barbed-wire fence: wooden posts every 3 m, 7 m off the shoulder, both sides.
@@ -489,13 +575,51 @@ function guardRails(track: Track, colliders: Collider[], { from, to }: Range): T
 
 /** What the signs announce, and where nothing else may stand. */
 export function services(track: Track): Service[] {
-  const names = { police: 'Polícia Rodoviária', station: 'Posto', tyres: 'Borracharia' };
-  return PLACES.map((place) => ({ metre: placeAt(track, place), side: place.side, name: names[place.kind] }));
+  const names = { police: 'Posto PRB', former: 'Posto PRB', station: 'Posto', tyres: 'Borracharia' };
+  return places().map((place) => ({ metre: placeAt(track, place), side: place.side, name: names[place.kind] }));
 }
 /** Level ground for what is built by the road. */
 export function pads(track: Track): { index: number; radius: number }[] {
-  return PLACES.map((place) => ({ index: placeAt(track, place), radius: Math.hypot(place.half, place.depth) }));
+  return places().map((place) => ({ index: placeAt(track, place), radius: Math.hypot(place.half, place.depth) }));
 }
+/**
+ * The drainage ditches (owner, 21/12: rolling over has to make sense where it happens): beside
+ * the highways where the land is cut into the hill or built up over a dip, a V of earth past the
+ * verge. Not at a road that opens to the side, a place by the road or a ramp; runs of 60 m or more.
+ */
+export function planDitches(track: Track): void {
+  const ditches = new Uint8Array(track.count + 1);
+  const { layout, land } = track;
+  for (const { first, last } of track.strands) {
+    for (const side of [1, -1] as const) {
+      const bit = side > 0 ? 1 : 2;
+      let run: number[] = [];
+      const close = (): void => {
+        if (run.length >= 60) for (const index of run) ditches[index]! |= bit;
+        run = [];
+      };
+      for (let index = first; index <= last; index += 1) {
+        const kind = layout.kind(index);
+        const verge = track.verge(index, side);
+        const near = track.offset(index, side * verge);
+        const far = track.offset(index, side * (verge + 16));
+        const fall = Math.abs(land.height(far.x, far.z) - land.height(near.x, near.z));
+        const fits =
+          (kind === 'single' || kind === 'climb' || kind === 'dual') &&
+          track.drawn(index) &&
+          fall > 0.9 &&
+          ![-30, 0, 30].some((step) => track.mouth(index + step, side)) &&
+          !cleared(track, index, side * (verge + 2)) &&
+          !track.onRamp.near(near.x, near.z, 30);
+        if (fits) run.push(index);
+        else close();
+      }
+      close();
+    }
+  }
+  track.ditches = ditches;
+}
+
 export const takenAt = (track: Track) => (metre: number, lateral: number): boolean => cleared(track, metre, lateral);
 
 /** A static box with ring colliders along its footprint, so vehicles stop against it. */
@@ -510,7 +634,7 @@ function building(
   h: number,
   d: number,
   color: THREE.ColorRepresentation,
-): void {
+): THREE.Mesh {
   const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), ps1Material(color));
   mesh.position.set(x, h / 2, z);
   mesh.rotation.y = heading;
@@ -527,6 +651,7 @@ function building(
       colliders.push({ x: x + cos * a + sin * b, z: z - sin * a + cos * b, radius: 0.6, mass: Infinity, mesh: holder, instance: 0, alive: true });
     }
   }
+  return mesh;
 }
 
 /**
@@ -568,6 +693,8 @@ function fuelStation(track: Track, metre: number, side: number, colliders: Colli
   band.userData.roof = true;
   const pillars = new THREE.InstancedMesh(new THREE.BoxGeometry(0.4, 4.6, 0.4), ps1Material('#dcd8cc'), 4);
   const pumps = new THREE.InstancedMesh(new THREE.BoxGeometry(0.7, 1.5, 1.0), ps1Material('#c23b2e'), 2);
+  const heads = new THREE.InstancedMesh(new THREE.BoxGeometry(0.74, 0.42, 1.04), ps1Material('#f2efe6'), 2);
+  const dials = new THREE.InstancedMesh(new THREE.BoxGeometry(0.78, 0.2, 0.62), ps1Material('#1e2a22'), 2);
   const matrix = new THREE.Matrix4();
   const quaternion = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), heading);
   const one = new THREE.Vector3(1, 1, 1);
@@ -585,9 +712,14 @@ function fuelStation(track: Track, metre: number, side: number, colliders: Colli
     const p = at(LANE_WIDTH + SHOULDER + 10, along);
     matrix.compose(p.clone().setY(0.75), quaternion, one);
     pumps.setMatrixAt(index, matrix);
-    colliders.push({ x: p.x, z: p.z, radius: 0.5, mass: 250, mesh: pumps, instance: index, alive: true, ignites: true });
+    // The white head with its dial goes with the pump when it is knocked over.
+    matrix.compose(p.clone().setY(1.24), quaternion, one);
+    heads.setMatrixAt(index, matrix);
+    matrix.compose(p.clone().setY(1.26), quaternion, one);
+    dials.setMatrixAt(index, matrix);
+    colliders.push({ x: p.x, z: p.z, radius: 0.5, mass: 250, mesh: pumps, instance: index, alive: true, ignites: true, alsoHide: [{ mesh: heads, instance: index }, { mesh: dials, instance: index }] });
   });
-  group.add(pillars, pumps);
+  group.add(pillars, pumps, heads, dials);
   // The shop behind the canopy.
   const shop = at(LANE_WIDTH + SHOULDER + 21, 0);
   building(group, colliders, holder, shop.x, shop.z, heading, 6, 3.2, 10, '#e9e4d4');
@@ -595,7 +727,56 @@ function fuelStation(track: Track, metre: number, side: number, colliders: Colli
   roof.position.set(shop.x, 3.35, shop.z);
   roof.rotation.y = heading;
   group.add(roof);
+  // The front that faces the pumps: a glass door in its frame, two windows, the sign over them.
+  const wallAt = LANE_WIDTH + SHOULDER + 18;
+  const onWall = plates(group, heading, at, wallAt);
+  onWall(1.3, 2.3, '#1a1c1e', 0, 1.15, 0.04);
+  for (const off of [-0.3, 0.3]) onWall(0.54, 2.1, '#3e6270', off, 1.1, 0.07);
+  for (const along of [-3, 3]) {
+    onWall(2.6, 1.3, '#f2efe6', along, 1.55, 0.04);
+    onWall(2.4, 1.1, '#3e6270', along, 1.55, 0.07);
+  }
+  sign(group, at(wallAt - 0.1, 0), 2.75, heading, side, 'LANCHONETE', '#2a8a4a', 5);
   return group;
+}
+
+/** Thin plates on a building's front wall, `lateral` out from the road: doors, frames and panes. */
+function plates(
+  group: THREE.Group,
+  heading: number,
+  at: (lateral: number, along: number) => THREE.Vector3,
+  lateral: number,
+): (wide: number, high: number, color: string, along: number, y: number, thick: number) => void {
+  return (wide, high, color, along, y, thick) => {
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(thick * 2, high, wide), ps1Material(color));
+    const spot = at(lateral, along);
+    mesh.position.set(spot.x, y, spot.z);
+    mesh.rotation.y = heading;
+    group.add(mesh);
+  };
+}
+
+/** A painted board that reads from the road, `side` of it. */
+function sign(group: THREE.Group, spot: THREE.Vector3, y: number, heading: number, side: number, text: string, color: string, wide: number): void {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 32;
+  const g = canvas.getContext('2d')!;
+  g.fillStyle = color;
+  g.fillRect(0, 0, 256, 32);
+  g.fillStyle = '#f2efe6';
+  g.font = 'bold 24px Arial, sans-serif';
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.fillText(text, 128, 17);
+  const map = new THREE.CanvasTexture(canvas);
+  map.magFilter = THREE.NearestFilter;
+  map.colorSpace = THREE.SRGBColorSpace;
+  const board = new THREE.Mesh(new THREE.PlaneGeometry(wide, wide / 8), onLand(new THREE.MeshLambertMaterial({ map })));
+  board.position.set(spot.x, y, spot.z);
+  // The plane's front (+z) turned back to the road.
+  board.rotation.y = heading + (side > 0 ? Math.PI / 2 : -Math.PI / 2);
+  group.add(board);
 }
 
 /** A yard is firm ground, whatever the road beside it is. */
@@ -605,7 +786,44 @@ function pave(track: Track, { position, rotation }: THREE.Mesh, halfWidth: numbe
 }
 
 /** The PRB's post: a paved yard off the road, the low white building, a canopy and the mast. */
-function policePost(track: Track, metre: number, side: number, colliders: Collider[]): THREE.Group {
+/**
+ * How the post looks from the road: the whole post (free play), or in the campaign only what the
+ * GDD starts with (owner, 21/12): a wooden guard booth, a crooked STOP sign and bare earth.
+ */
+export const postLook = { full: (): boolean => true };
+
+/**
+ * The headquarters' shell, its roof and the initials on it: hidden while someone is inside, so
+ * the rooms show from above (main.ts loads them on the way in, owner 21/12).
+ */
+export const postHouse: { parts: THREE.Object3D[] } = { parts: [] };
+
+/** Seen from the road only: the whole post, its door shut, and the rooms behind as plain blocks. */
+function formerPost(track: Track, metre: number, side: number, colliders: Collider[]): THREE.Group {
+  const own = postHouse.parts;
+  const group = policePost(track, metre, side, colliders, true);
+  postHouse.parts = own;
+  const heading = track.heading(metre);
+  const edge = track.layout.edge(metre, side);
+  const holder = new THREE.InstancedMesh(new THREE.BoxGeometry(0, 0, 0), ps1Material('#000000'), 1);
+  holder.visible = false;
+  group.add(holder);
+  // Along the road and out from its edge: the garage and the workshop, the armoury and the mess.
+  for (const [along, out, long, deep] of [[-12, 41, 24, 8], [10, 40, 12, 6]] as const) {
+    const p = track.offset(metre, side * (edge + out));
+    const x = p.x + track.tx(metre) * along;
+    const z = p.z + track.tz(metre) * along;
+    building(group, colliders, holder, x, z, heading, deep, 2.8, long, '#d8d2c2');
+    const roof = new THREE.Mesh(new THREE.BoxGeometry(deep + 0.4, 0.2, long + 0.4), ps1Material('#7d8288'));
+    roof.position.set(x, 2.9, z);
+    roof.rotation.y = heading;
+    group.add(roof);
+  }
+  return group;
+}
+
+function policePost(track: Track, metre: number, side: number, colliders: Collider[], former = false): THREE.Group {
+  const full = former || postLook.full();
   const group = new THREE.Group();
   const heading = track.heading(metre);
   const edge = track.layout.edge(metre, side);
@@ -620,17 +838,44 @@ function policePost(track: Track, metre: number, side: number, colliders: Collid
     group.add(mesh);
     return mesh;
   };
-  const yard = new THREE.Mesh(new THREE.PlaneGeometry(20, 52).rotateX(-Math.PI / 2), flatMaterial('#8f8c84'));
+  const yard = new THREE.Mesh(new THREE.PlaneGeometry(20, 52).rotateX(-Math.PI / 2), flatMaterial(full ? '#8f8c84' : '#7a6a4c'));
   const middle = at(10.2, 0);
   yard.position.set(middle.x, 0.015, middle.z);
   yard.rotation.y = heading;
   group.add(flatLayer(yard, 1.5));
   pave(track, yard, 10, 26);
+  // The drive round both ends of the building to the garage, the workshop and the rooms behind
+  // it (game/base.ts lays them out facing it), paved like the yard.
+  const drive = new THREE.Mesh(new THREE.PlaneGeometry(17, 50).rotateX(-Math.PI / 2), flatMaterial(full ? '#8a8780' : '#74644a'));
+  const driveMiddle = at(28.6, 0);
+  drive.position.set(driveMiddle.x, 0.016, driveMiddle.z);
+  drive.rotation.y = heading;
+  group.add(flatLayer(drive, 1.5));
+  pave(track, drive, 8.5, 25);
   const holder = new THREE.InstancedMesh(new THREE.BoxGeometry(0, 0, 0), ps1Material('#000000'), 1);
   holder.visible = false;
   group.add(holder);
+  if (!full) {
+    // The wooden booth by the road: planks, a window to the road, a tin roof, the old radio's
+    // whip aerial; beside it the STOP sign, leaning.
+    const booth = at(5, -4);
+    building(group, colliders, holder, booth.x, booth.z, heading, 2.2, 2.3, 2.2, '#8a6a44');
+    for (const off of [-0.7, 0, 0.7]) box(0.05, 0.06, 2.24, '#5e4630', at(3.88, -4), 0.5 + off + 0.7);
+    box(0.06, 0.7, 1.2, '#2c4a5a', at(3.88, -4), 1.45);
+    const roof = box(2.8, 0.1, 2.8, '#9aa0a4', booth, 2.4);
+    roof.rotation.z = 0.08;
+    box(0.04, 2.2, 0.04, '#2a2a2a', at(5.8, -3.3), 3.5);
+    const pole = box(0.08, 2.2, 0.08, '#9aa0a4', at(2.9, -6.6), 1.1);
+    pole.rotation.z = 0.14;
+    const plate = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.42, 0.04, 8).rotateZ(Math.PI / 2), ps1Material('#c23b2e'));
+    plate.position.set(at(2.9, -6.6).x, 2.2, at(2.9, -6.6).z);
+    plate.rotation.set(0, heading + Math.PI / 2, 0.14);
+    group.add(plate);
+    return group;
+  }
   const house = at(24.5, 0);
-  building(group, colliders, holder, house.x, house.z, heading, 8, 3.2, 18, '#ece8dc');
+  const first = colliders.length;
+  postHouse.parts = [building(group, colliders, holder, house.x, house.z, heading, 8, 3.2, 18, '#ece8dc')];
   // The ends of the building (building() lines only its two short sides).
   for (const wall of [20.5, 28.5]) {
     for (let along = -8; along <= 8; along += 1) {
@@ -638,8 +883,13 @@ function policePost(track: Track, metre: number, side: number, colliders: Collid
       colliders.push({ x: p.x, z: p.z, radius: 0.6, mass: Infinity, mesh: holder, instance: 0, alive: true });
     }
   }
-  box(8.1, 0.6, 18.1, '#22305a', house, 1.1);
-  box(8.8, 0.3, 18.8, '#7d8288', house, 3.35);
+  // The front door is a way in (owner, 21/12: rooms inside that load on the way in).
+  const door = at(20.5, 0);
+  for (let n = colliders.length - 1; !former && n >= first; n -= 1) {
+    const c = colliders[n]!;
+    if (Math.hypot(c.x - door.x, c.z - door.z) < 1.5) colliders.splice(n, 1);
+  }
+  postHouse.parts.push(box(8.1, 0.6, 18.1, '#22305a', house, 1.1), box(8.8, 0.3, 18.8, '#7d8288', house, 3.35));
   // The initials on the roof, for whoever looks from above.
   const canvas = document.createElement('canvas');
   canvas.width = 128;
@@ -657,9 +907,185 @@ function policePost(track: Track, metre: number, side: number, colliders: Collid
   texture.colorSpace = THREE.SRGBColorSpace;
   const board = new THREE.Mesh(new THREE.PlaneGeometry(9, 3.4).rotateX(-Math.PI / 2), onLand(new THREE.MeshLambertMaterial({ map: texture })));
   board.position.set(house.x, 3.6, house.z);
-  // Read from the road.
-  board.rotation.y = heading + (side > 0 ? -Math.PI / 2 : Math.PI / 2);
+  postHouse.parts.push(board);
+  // Read from the road: the top of the letters away from it.
+  board.rotation.y = heading + (side > 0 ? Math.PI / 2 : -Math.PI / 2);
   group.add(board);
+  // The front (owner, 21/12: "a guarita fica na frente das coisas, não tem fachada, nem nada,
+  // difícil do jogador saber que ali é a base"): a navy band with the name along the wall that
+  // faces the road, the emblem, a glass double door and windows each side.
+  const facing = (mesh: THREE.Mesh, spot: THREE.Vector3, y: number): THREE.Mesh => {
+    mesh.position.set(spot.x, y, spot.z);
+    const toward = at(0, 0);
+    const front = at(-40, 0);
+    // Faces the road: the plane's front turned square to it.
+    mesh.lookAt(spot.x + (front.x - toward.x), y, spot.z + (front.z - toward.z));
+    group.add(mesh);
+    return mesh;
+  };
+  const painted = (width: number, height: number, draw: (g: CanvasRenderingContext2D, w: number, h: number) => void, lit = false): THREE.Material => {
+    const sign = document.createElement('canvas');
+    sign.width = width;
+    sign.height = height;
+    draw(sign.getContext('2d')!, width, height);
+    const map = new THREE.CanvasTexture(sign);
+    map.magFilter = THREE.NearestFilter;
+    map.colorSpace = THREE.SRGBColorSpace;
+    // Lit signs read at night too.
+    return onLand(lit ? new THREE.MeshBasicMaterial({ map }) : new THREE.MeshLambertMaterial({ map }));
+  };
+  const nameBand = painted(512, 40, (g, w, h) => {
+    g.fillStyle = '#22305a';
+    g.fillRect(0, 0, w, h);
+    g.fillStyle = '#f2c230';
+    g.fillRect(0, h - 5, w, 5);
+    g.fillStyle = '#f2efe6';
+    g.font = 'bold 26px Arial, sans-serif';
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.fillText('POLÍCIA RODOVIÁRIA BRASILEIRA', w / 2, h / 2 - 2);
+  }, true);
+  // The front's signs and windows go too while someone is inside: the view comes from behind him.
+  const facade = group.children.length;
+  facing(new THREE.Mesh(new THREE.PlaneGeometry(17.6, 1.4), nameBand), at(20.42, 0), 2.45);
+  // The emblem: a gold star on a navy shield, over the door.
+  const emblem = painted(64, 64, (g) => {
+    g.fillStyle = '#22305a';
+    g.beginPath();
+    g.moveTo(8, 6);
+    g.lineTo(56, 6);
+    g.lineTo(56, 34);
+    g.quadraticCurveTo(56, 54, 32, 62);
+    g.quadraticCurveTo(8, 54, 8, 34);
+    g.closePath();
+    g.fill();
+    g.strokeStyle = '#f2c230';
+    g.lineWidth = 3;
+    g.stroke();
+    g.fillStyle = '#f2c230';
+    g.beginPath();
+    for (let n = 0; n < 10; n += 1) {
+      const r = n % 2 ? 8 : 18;
+      const a = -Math.PI / 2 + (n * Math.PI) / 5;
+      g.lineTo(32 + Math.cos(a) * r, 30 + Math.sin(a) * r);
+    }
+    g.closePath();
+    g.fill();
+  });
+  const shield = new THREE.Mesh(new THREE.PlaneGeometry(1.3, 1.3), emblem);
+  shield.material = emblem;
+  facing(shield, at(20.38, 0), 3.65);
+  // The door, glass in a dark frame, and a row of windows each side.
+  const glass = ps1Material('#2c4a5a');
+  facing(new THREE.Mesh(new THREE.PlaneGeometry(2.4, 2.1), ps1Material('#1a1c1e')), at(20.4, 0), 1.05);
+  for (const off of [-0.6, 0.6]) facing(new THREE.Mesh(new THREE.PlaneGeometry(1.05, 1.95), glass), at(20.38, off), 1.0);
+  for (const off of [-0.12, 0.12]) facing(new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.5, 0.06), ps1Material('#c8c4ba')), at(20.34, off), 1.1);
+  for (const along of [-6.5, -3.8, 3.8, 6.5]) {
+    facing(new THREE.Mesh(new THREE.PlaneGeometry(1.8, 0.9), ps1Material('#d8d4ca')), at(20.4, along), 1.15);
+    facing(new THREE.Mesh(new THREE.PlaneGeometry(1.6, 0.75), glass), at(20.38, along), 1.15);
+  }
+  postHouse.parts.push(...group.children.slice(facade));
+  // Owner, 21/12: the way in was still hard to see. A walk painted on the ground from the yard to
+  // the door, yellow chevrons and ENTRADA, read from behind someone walking up to it.
+  const walk = painted(64, 128, (g, w, h) => {
+    g.fillStyle = '#5a5a56';
+    g.fillRect(0, 0, w, h);
+    g.fillStyle = '#f2c230';
+    g.fillRect(0, 0, 4, h);
+    g.fillRect(w - 4, 0, 4, h);
+    for (let n = 0; n < 3; n += 1) {
+      const y = 44 + n * 26;
+      g.beginPath();
+      g.moveTo(12, y + 12);
+      g.lineTo(w / 2, y);
+      g.lineTo(w - 12, y + 12);
+      g.lineTo(w - 12, y + 20);
+      g.lineTo(w / 2, y + 8);
+      g.lineTo(12, y + 20);
+      g.closePath();
+      g.fill();
+    }
+    g.font = 'bold 11px Arial, sans-serif';
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.fillText('ENTRADA', w / 2, 20);
+  });
+  const mat = new THREE.Mesh(new THREE.PlaneGeometry(2.2, 4.4).rotateX(-Math.PI / 2), walk);
+  const matAt = at(18.2, 0);
+  mat.position.set(matAt.x, 0.04, matAt.z);
+  mat.rotation.y = heading + (side > 0 ? Math.PI / 2 : -Math.PI / 2);
+  group.add(mat);
+  // The staff lot beside it (owner, 21/12: the officers come in their own old cars): three
+  // spaces painted on the ground, the cars nose to the building (see LOT in main.ts).
+  const paint = ps1Material('#d8d4c8');
+  for (const along of [14.5, 17.5, 20.5, 23.5]) {
+    const line = new THREE.Mesh(new THREE.PlaneGeometry(0.12, 5).rotateX(-Math.PI / 2), paint);
+    const lineAt = at(14, along);
+    line.position.set(lineAt.x, 0.04, lineAt.z);
+    line.rotation.y = mat.rotation.y;
+    group.add(line);
+  }
+  const stop = new THREE.Mesh(new THREE.PlaneGeometry(9, 0.12).rotateX(-Math.PI / 2), paint);
+  const stopAt = at(16.5, 19);
+  stop.position.set(stopAt.x, 0.04, stopAt.z);
+  stop.rotation.y = mat.rotation.y;
+  group.add(stop);
+
+  // The guard booth by the gate (behind the wall's end, out of the way in), glass on four sides
+  // under a navy roof, and the low wall along the road with the entrance in the middle. All of it
+  // clear of the dirt shoulder: whoever is told to stop here pulls over onto that, lorries too.
+  const front = 2.4;
+  const booth = at(front + 3.2, -24);
+  building(group, colliders, holder, booth.x, booth.z, heading, 2, 2.4, 2, '#ece8dc');
+  box(2.05, 0.9, 2.05, '#2c4a5a', booth, 1.6);
+  box(2.5, 0.25, 2.5, '#22305a', booth, 2.55);
+  // Its door, on the side away from the road.
+  box(0.06, 2.0, 0.85, '#4e3420', at(front + 4.24, -24), 1.0);
+  box(0.06, 1.92, 0.75, '#7a5232', at(front + 4.26, -24), 0.96);
+  box(0.04, 0.6, 0.5, '#2c4a5a', at(front + 4.29, -24), 1.5);
+  box(0.06, 0.05, 0.12, '#c8c4ba', at(front + 4.31, -23.74), 1.0);
+  const boothSign = new THREE.Mesh(new THREE.PlaneGeometry(2, 0.4), painted(128, 26, (g, w, h) => {
+    g.fillStyle = '#f2efe6';
+    g.fillRect(0, 0, w, h);
+    g.fillStyle = '#22305a';
+    g.font = 'bold 18px Arial, sans-serif';
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.fillText('GUARITA', w / 2, h / 2 + 1);
+  }));
+  facing(boothSign, at(front + 2.13, -24), 2.25);
+  for (const [from, to] of [
+    [-26, -22],
+    [22, 26],
+  ] as const) {
+    const middle = at(front + 0.7, (from + to) / 2);
+    box(0.3, 0.9, to - from, '#ece8dc', middle, 0.45);
+    box(0.36, 0.12, to - from, '#22305a', middle, 0.94);
+    for (let along = from; along <= to; along += 1) {
+      const p = at(front + 0.7, along);
+      colliders.push({ x: p.x, z: p.z, radius: 0.35, mass: Infinity, mesh: holder, instance: 0, alive: true });
+    }
+  }
+  // The totem beside the entrance, behind the wall's end: the way in stays clear.
+  const totemAt = at(front + 2.2, 24.5);
+  box(0.4, 3.2, 1.6, '#22305a', totemAt, 1.6);
+  const totemFace = painted(64, 128, (g, w, h) => {
+    g.fillStyle = '#22305a';
+    g.fillRect(0, 0, w, h);
+    g.fillStyle = '#f2c230';
+    g.font = 'bold 22px Arial, sans-serif';
+    g.textAlign = 'center';
+    g.fillText('PRB', w / 2, 34);
+    g.fillStyle = '#f2efe6';
+    g.font = 'bold 13px Arial, sans-serif';
+    g.fillText('POSTO', w / 2, 64);
+    g.fillText('POLICIAL', w / 2, 82);
+    g.fillStyle = '#f2c230';
+    g.fillRect(8, 98, w - 16, 4);
+  }, true);
+  facing(new THREE.Mesh(new THREE.PlaneGeometry(1.5, 3), totemFace), at(front + 1.98, 24.5), 1.7);
+  colliders.push({ x: totemAt.x, z: totemAt.z, radius: 0.6, mass: Infinity, mesh: holder, instance: 0, alive: true });
+
   // The canopy over the door side of the yard.
   const canopy = box(5, 0.35, 9, '#e6e2d6', at(17.5, 0), 4.1);
   canopy.userData.roof = true;
@@ -671,9 +1097,41 @@ function policePost(track: Track, metre: number, side: number, colliders: Collid
   // The flagpole and the radio mast.
   const pole = at(17, -14);
   box(0.12, 7, 0.12, '#d8d8d8', pole, 3.5);
-  box(0.05, 1, 1.5, '#2f8a3c', at(17, -13.2), 6.4);
+  box(0.05, 1, 1.5, '#2f8a3c', at(17, -13.19), 6.4);
+  // The flag's yellow lozenge and blue disc, on both faces.
+  const lozenge = new THREE.Shape([new THREE.Vector2(-0.62, 0), new THREE.Vector2(0, 0.4), new THREE.Vector2(0.62, 0), new THREE.Vector2(0, -0.4)]);
+  for (const face of [-1, 1]) {
+    for (const [shape, color, off] of [
+      [new THREE.ShapeGeometry(lozenge), '#f2c230', 0.035],
+      [new THREE.CircleGeometry(0.22, 10), '#22408a', 0.045],
+    ] as const) {
+      const paint = ps1Material(color);
+      paint.side = THREE.DoubleSide;
+      const mark = new THREE.Mesh(shape, paint);
+      const spot = at(17 + face * off, -13.19);
+      mark.position.set(spot.x, 6.4, spot.z);
+      mark.rotation.y = heading + (face * side > 0 ? Math.PI / 2 : -Math.PI / 2);
+      group.add(mark);
+    }
+  }
   colliders.push({ x: pole.x, z: pole.z, radius: 0.2, mass: Infinity, mesh: holder, instance: 0, alive: true });
-  box(0.3, 9, 0.3, '#b8452e', at(26, 11), 4.5);
+  // The radio mast: a lattice in the red and white bands aircraft look for, the whip on top.
+  const mastFoot = at(26, 11);
+  const bands = 6;
+  for (let n = 0; n < bands; n += 1) {
+    const color = n % 2 ? '#e8e4d8' : '#b8452e';
+    const y = n * 1.5;
+    for (const [o, a] of [[-0.22, -0.22], [-0.22, 0.22], [0.22, -0.22], [0.22, 0.22]] as const) box(0.07, 1.5, 0.07, color, at(26 + o, 11 + a), y + 0.75);
+    for (const o of [-0.22, 0.22]) {
+      box(0.05, 0.05, 0.44, color, at(26 + o, 11), y + 1.47);
+      box(0.44, 0.05, 0.05, color, at(26, 11 + o), y + 1.47);
+      const brace = box(0.04, 1.5, 0.04, color, at(26 + o, 11), y + 0.75);
+      brace.rotation.order = 'YXZ';
+      brace.rotation.x = (n % 2 ? 1 : -1) * 0.28;
+    }
+  }
+  box(0.05, 1.8, 0.05, '#2a2a2a', mastFoot, bands * 1.5 + 0.9);
+  box(0.12, 0.12, 0.12, '#e0302a', mastFoot, bands * 1.5 + 0.06);
   return group;
 }
 
@@ -695,6 +1153,15 @@ function tyreShop(track: Track, metre: number, side: number, colliders: Collider
   roof.position.set(shack.x, 2.75, shack.z);
   roof.rotation.y = heading;
   group.add(roof);
+  // The front: a wide opening into the dark with its shutter swung up, a door, the painted board.
+  const wallAt = LANE_WIDTH + SHOULDER + 7;
+  const onWall = plates(group, heading, at, wallAt);
+  onWall(2.4, 1.9, '#17130f', -0.9, 0.95, 0.04);
+  for (const along of [-2.15, 0.35]) onWall(0.12, 2.0, '#4a3520', along, 1.0, 0.08);
+  onWall(1.0, 2.05, '#4a3520', 1.5, 1.02, 0.05);
+  onWall(0.84, 1.95, '#7a5232', 1.5, 0.98, 0.09);
+  onWall(0.12, 0.05, '#c8c4ba', 1.2, 1.0, 0.14);
+  sign(group, at(wallAt - 0.12, 0), 2.32, heading, side, 'BORRACHARIA', '#c23b2e', 4);
   const tyres = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.38, 0.38, 0.24, 8), ps1Material('#1d1d1f'), 10);
   const matrix = new THREE.Matrix4();
   const one = new THREE.Vector3(1, 1, 1);

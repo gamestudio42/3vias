@@ -237,6 +237,11 @@ export function planSigns(track: Track, taken: Taken, services: readonly Service
     const direction = (side > 0 ? 1 : -1) as 1 | -1;
     put(track.along(metre, -direction * 1000, 60), direction, line(1), 90);
     put(track.along(metre, -direction * 90, 60), direction, line(), 90);
+    // The PRB's post is announced both ways (owner, 21/12: hard to tell the post was there).
+    if (name === 'Posto PRB') {
+      put(track.along(metre, direction * 1000, 60), -direction as 1 | -1, line(1), 90);
+      put(track.along(metre, direction * 120, 60), -direction as 1 | -1, { kind: 'board', color: 'blue', lines: [{ text: name, arrow: 'left' }] }, 90);
+    }
   }
 
   // Bends that come after a straighter stretch.

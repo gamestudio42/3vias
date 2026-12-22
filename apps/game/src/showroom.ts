@@ -38,7 +38,7 @@ const car =
     ? people()
     : wrecker
       ? buildCar({ kind: 'dually', color: '#22305a', tow: true })
-      : buildCar({ kind, color: kind === 'patrol' ? '#22305a' : kind === 'dually' ? '#e3d6b4' : '#c23b2e', accent: '#f2efe6' });
+      : buildCar({ kind, color: kind === 'patrol' || kind === 'policeMoto' ? '#22305a' : kind === 'dually' ? '#e3d6b4' : '#c23b2e', accent: '#f2efe6' });
 scene.add(car.root);
 
 const span = Math.max(car.length, 3) * 0.6;
@@ -49,7 +49,11 @@ const views: { eye: THREE.Vector3; up: THREE.Vector3; x: number; y: number; w: n
   { eye: new THREE.Vector3(0, 1, -20), up: new THREE.Vector3(0, 1, 0), x: width * 0.8, y: height / 2, w: width * 0.2, h: height / 2, size: 1.4 },
 ];
 renderer.setScissorTest(true);
-for (const view of views) {
+const draw = (): void => views.forEach(drawView);
+// The badges and names come from pictures, which arrive after the first drawing.
+THREE.DefaultLoadingManager.onLoad = draw;
+draw();
+function drawView(view: (typeof views)[number]): void {
   const aspect = view.w / view.h;
   const camera = new THREE.OrthographicCamera(-view.size * aspect, view.size * aspect, view.size, -view.size, 0.1, 100);
   camera.up.copy(view.up);

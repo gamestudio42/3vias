@@ -14,6 +14,10 @@ export interface Step {
   distance: number;
   /** "No trevo, pega a RE-36 à direita". */
   say: string;
+  /** For the sign: which way, the junction's kind and the road it leads to ("RE-36", "terra"). */
+  turn: 'left' | 'right';
+  kind: Meet['kind'];
+  road: string;
 }
 
 export interface Route {
@@ -119,7 +123,7 @@ export function route(track: Track, from: number, to: number): Route | null {
         : meet.kind === 'interchange'
           ? `No trevo, pega ${road} ${side}.`
           : `No entroncamento, vira ${side} n${road}.`;
-    steps.push({ meet, at: a, distance: best.get(a) ?? 0, say });
+    steps.push({ meet, at: a, distance: best.get(a) ?? 0, say, turn: right ? 'right' : 'left', kind: meet.kind, road: strandOf(b).code });
     travelling = leaving;
   }
   return { steps, first, length: best.get(to) ?? 0, last };

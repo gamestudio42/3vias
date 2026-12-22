@@ -1,0 +1,13 @@
+// When a sliding motorcycle goes down (game/ride.ts). Use with "?debug=1&racha=policeMoto&hora=10" or racha=moto.
+// ARG: a list of [name, km/h, metres off the road's edge (- on it), [[seconds, "keys"], ...]], keys as W, S, A, D, _ (Space), ^ and v.
+// Runs them on fresh motorcycles of the same kind; reports the widest angle across the travel, how long it was past 20 degrees, and the fall.
+(() => { const list = __ARG__, T = window.__tresvias, K = T.track; window.requestAnimationFrame = () => 0; T.renderer.render = () => {};
+  const CODE = { W: 'KeyW', S: 'KeyS', A: 'KeyA', D: 'KeyD', _: 'Space', '^': 'ArrowUp', v: 'ArrowDown' }, out = []; T.pump(200, 1 / 60, false); T.setAutopilot(false);
+  const start = T.player.trackIndex + 300;
+  for (const [name, kmh, off, steps] of list) { const v = T.player; for (const d of T.traffic) d.waiting = true;
+    T.keys.clear(); const p = K.offset(start, K.layout.edge(start, 1) + off); v.place(p.x, p.z, K.heading(start), kmh / 3.6); v.trackIndex = start; v.neutral = false; v.gear = kmh > 60 ? 4 : 1; v.steer = v.steerTarget = 0; v.fuel = v.tank; v.flat.fill(false); T.stream.update(p.x, p.z, true);
+    let wide = 0, past = 0, t = 0, fell = null; const crashes = T.crashLog.length;
+    for (const [seconds, keys] of steps) { T.keys.clear(); for (const k of keys) T.keys.add(CODE[k]); for (let n = 0; n < seconds * 60 && !v.fall; n++) { T.pump(1, 1 / 60, false); t += 1 / 60; if (v.speed < 3) continue; const f = v.forwardSpeed, l = v.vx * Math.cos(v.heading) - v.vz * Math.sin(v.heading), a = Math.abs(Math.atan2(l, f)) * 57.3; wide = Math.max(wide, a); if (a > 20) past += 1 / 60; if (v.fall) fell = `${t.toFixed(1)} s, ${Math.round(v.speed * 3.6)} km/h, ${v.fell ?? ''}, a ${Math.round(a)} graus`; } }
+    const row = { name, wide: Math.round(wide), past: +past.toFixed(2), end: Math.round(v.speed * 3.6), fell, hit: T.crashLog.length - crashes }; out.push(row);
+    if (v.fall) { const at = { x: v.x, z: v.z }; T.keys.clear(); let up = 0; const way = []; const r = T.debris.pieces.filter((q) => q.person).at(-1); for (let n = 0; n < 240; n++) { T.pump(1, 1 / 30, false); up = Math.max(up, r?.mesh.position.y ?? 0); if (r && n % 24 === 0) way.push(Math.round(Math.hypot(r.mesh.position.x - at.x, r.mesh.position.z - at.z))); } Object.assign(row, { bikeSlid: Math.round(Math.hypot(v.x - at.x, v.z - at.z)), tumbles: v.tumbles, rider: r && { slid: Math.round(Math.hypot(r.mesh.position.x - at.x, r.mesh.position.z - at.z)), up: +up.toFixed(1), way }, aboard: T.playerAboard, says: T.said }); break; } }
+  window.result = out; window.done = true; })();

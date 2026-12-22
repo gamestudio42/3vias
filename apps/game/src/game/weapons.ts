@@ -83,7 +83,7 @@ export function gunModel(kind: WeaponKind): THREE.Group {
     part(0.05, 0.08, 0.2, black, 0, -0.38, -0.12);
     part(0.02, 0.18, 0.02, black, 0, -0.3, 0.1);
     part(0.05, 0.06, 0.1, wood, 0, -0.17, -0.08);
-    part(0.06, 0.3, 0.12, wood, 0, 0.02, 0.0);
+    part(0.06, 0.35, 0.12, wood, 0, -0.005, 0.0);
     part(0.02, 0.03, 0.05, steel, 0, -0.98, 0.07);
     muzzleAt = -1.09;
   } else {

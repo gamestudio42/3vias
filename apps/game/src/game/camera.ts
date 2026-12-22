@@ -2,9 +2,18 @@ import * as THREE from 'three';
 
 const HEIGHT = 38;
 const BACK = 20;
-/** The scroll wheel's reach: a small zoom, never a different view (owner, 20/12). */
-const ZOOM_MIN = 0.8;
-const ZOOM_MAX = 1.25;
+/**
+ * The scroll wheel's reach: a small zoom, never a different view (owner, 20/12). Out, the view
+ * turns more straight down; in, it drops a little behind the car (owner, 21/12: "aproximar poderia
+ * jogar a câmera um pouquinho por trás... mas pouco, não é primeira pessoa").
+ */
+const ZOOM_MIN = 0.65;
+const ZOOM_MAX = 1.35;
+/** At the closest zoom the camera is this much further back and this much lower, as shares. */
+const IN_BACK = 0.8;
+const IN_LOWER = 0.3;
+/** At the furthest zoom it pulls this share of its distance back in, looking straighter down. */
+const OUT_BACK = 0.4;
 /** How fast the view comes round behind the car: its share per second, and the most, rad/s. */
 const TURN_EASE = 2.4;
 const TURN_MAX = 1.5;
@@ -24,6 +33,8 @@ export class TopDownCamera {
   /** The wheel's zoom: 1, a little closer below it, a little further above. */
   private zoom = 1;
   private zoomTarget = 1;
+  /** 0 at the normal zoom, 1 at the closest: how far the view has dropped behind the car. */
+  private closer = 0;
   /** Backs off further while aiming a gun that reaches far (set each frame by the game). */
   reach = 1;
   private reachNow = 1;
@@ -130,22 +141,27 @@ export class TopDownCamera {
 
   /**
    * Follows `target`; `velocity` (m/s) sets how far ahead the camera leads and `facing` where
-   * the car points (null, on foot: the view stays as it is).
+   * the car points, or where the officer walks (null: the view stays as it is).
    */
-  update(dt: number, target: THREE.Vector3, velocity: THREE.Vector3, facing: number | null, close = false): void {
+  update(dt: number, target: THREE.Vector3, velocity: THREE.Vector3, facing: number | null, close = false, pace = 1): void {
     const wanted = this.follows ? facing : Math.PI;
     if (wanted !== null) {
       const off = Math.atan2(Math.sin(wanted - this.heading), Math.cos(wanted - this.heading));
-      // Never as fast as the car spins: the view would make one sick.
-      this.heading += Math.max(-TURN_MAX * dt, Math.min(TURN_MAX * dt, off * (1 - Math.exp(-TURN_EASE * dt))));
+      // Never as fast as the car spins: the view would make one sick. `pace` slows it (on foot).
+      const most = TURN_MAX * pace * dt;
+      this.heading += Math.max(-most, Math.min(most, off * (1 - Math.exp(-TURN_EASE * pace * dt))));
     }
     const upX = Math.sin(this.heading);
     const upZ = Math.cos(this.heading);
     const ease = 1 - Math.exp(-3 * dt);
     this.zoom += (this.zoomTarget - this.zoom) * (1 - Math.exp(-8 * dt));
     this.reachNow += (this.reach - this.reachNow) * (1 - Math.exp(-4 * dt));
-    this.height += ((close ? 27 : HEIGHT) * this.zoom * this.reachNow - this.height) * ease;
-    this.back += ((close ? 14 : BACK) * this.zoom * this.reachNow - this.back) * ease;
+    const closer = Math.max(0, Math.min(1, (1 - this.zoom) / (1 - ZOOM_MIN)));
+    const further = Math.max(0, Math.min(1, (this.zoom - 1) / (ZOOM_MAX - 1)));
+    const tilt = (1 + IN_BACK * closer) * (1 - OUT_BACK * further);
+    this.closer = closer;
+    this.height += ((close ? 27 : HEIGHT) * this.zoom * (1 - IN_LOWER * closer) * this.reachNow - this.height) * ease;
+    this.back += ((close ? 14 : BACK) * this.zoom * tilt * this.reachNow - this.back) * ease;
 
     const lead = velocity.clone().multiplyScalar(0.6);
     if (lead.length() > 14) lead.setLength(14);
@@ -156,8 +172,9 @@ export class TopDownCamera {
     this.surgeTarget.multiplyScalar(Math.exp(-4 * dt));
     const focus = target.clone().add(this.ahead).add(this.surgeNow);
     // The dashboard covers the bottom of the screen: aim a little lower so the car sits above it.
-    focus.x -= upX * 4;
-    focus.z -= upZ * 4;
+    // Tilted behind the car, the car would sink under the dash: aim further back still.
+    focus.x -= upX * (4 + 5 * this.closer);
+    focus.z -= upZ * (4 + 5 * this.closer);
     this.trauma *= Math.exp(-5 * dt);
     const jolt = this.trauma * this.trauma;
     const shakeX = (Math.random() - 0.5) * jolt;

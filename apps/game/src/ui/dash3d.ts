@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import { ps1Material } from '../render/ps1';
+import { Bars3D, type BikeState } from './bars3d';
+import { dialFace, halfFace, Label, needleAngle, PLASTIC, SYMBOL } from './gauges';
 
 /**
  * The patrol's dashboard in 3D, low poly, along the bottom of the screen: a moulded
@@ -28,6 +30,16 @@ export interface DashState {
   radiatorLeak: boolean;
   lamps: boolean;
   siren: boolean;
+  /** The giroflex switch is up. */
+  giroflex: boolean;
+  /** The siren selector: 0 silent (lights only), 1 wail (deslocamento), 2 yelp (perseguição). */
+  sirenTone: number;
+  /** The searchlight's switch is up. */
+  searchlight: boolean;
+  /** The key is turned. */
+  ignition: boolean;
+  /** The hazard switch is on (steady, not the blinking repeater). */
+  hazardOn: boolean;
   handbrake: boolean;
   /** Indicator repeaters, blinking with the lamps. */
   left: boolean;
@@ -45,6 +57,8 @@ export interface DashState {
   closed: boolean;
   /** The driver's seat belt is fastened. */
   belted: boolean;
+  /** A 4x4 with its front axle engaged. */
+  awd: boolean;
   /** Moving: an unfastened belt makes its lamp blink. */
   moving: boolean;
   /** The Central is offering a call: the radio can answer it. */
@@ -59,15 +73,26 @@ export interface DashState {
   hazard: boolean;
   /** 0 off, 1 slow, 2 fast. */
   wiper: number;
+  /** On a motorcycle: its handlebars take the dashboard's place. */
+  bike: BikeState | null;
 }
 
 export interface DashActions {
   siren(): void;
+  /** The siren selector, round its three positions. */
+  tone(): void;
+  /** The searchlight on the driver's pillar, on or off. */
+  spotlight(): void;
+  /** The ignition key. */
+  ignition(): void;
+  /** The indicator stalk, nudged up (right) or down (left). */
+  turn(side: 'left' | 'right'): void;
   lamps(): void;
   belt(): void;
+  awd(): void;
   hazard(): void;
   wiper(): void;
-  call(what: 'ambulance' | 'tow' | 'blitz' | 'closure' | 'answer'): void;
+  call(what: 'ambulance' | 'tow' | 'blitz' | 'closure' | 'answer' | 'pass'): void;
 }
 
 /** The layer only the miniature camera sees: the patrol's own meshes and its light. */
@@ -80,127 +105,6 @@ const HEIGHT_SHARE = 0.113;
 const MIN_HEIGHT = 130;
 /** Where the flat middle of the dash ends and the sides start to sweep down. */
 const SHOULDER = 1.45;
-const SWEEP = (240 * Math.PI) / 180;
-const PLASTIC = '#22211f';
-
-/** A dial face painted on a canvas: ticks and numbers, by day and lit at night. */
-function dialFace(max: number, step: number, label: string, night: boolean, red?: number): THREE.CanvasTexture {
-  const size = 256;
-  const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
-  const g = canvas.getContext('2d')!;
-  const r = size / 2;
-  g.fillStyle = '#0d0d0c';
-  g.beginPath();
-  g.arc(r, r, r, 0, Math.PI * 2);
-  g.fill();
-  const ink = night ? '#7cf09a' : '#e4ded0';
-  const ticks = max / (step / 2);
-  for (let index = 0; index <= ticks; index += 1) {
-    const value = (index * step) / 2;
-    const angle = -SWEEP / 2 + (value / max) * SWEEP - Math.PI / 2;
-    const major = index % 2 === 0;
-    const hot = red !== undefined && value >= red;
-    g.strokeStyle = hot ? '#e04a36' : ink;
-    g.lineWidth = major ? 5 : 3;
-    g.beginPath();
-    g.moveTo(r + Math.cos(angle) * (r - (major ? 30 : 20)), r + Math.sin(angle) * (r - (major ? 30 : 20)));
-    g.lineTo(r + Math.cos(angle) * (r - 8), r + Math.sin(angle) * (r - 8));
-    g.stroke();
-    if (major) {
-      g.fillStyle = hot ? '#e04a36' : ink;
-      g.font = `bold ${max >= 100 ? 24 : 30}px Courier New, monospace`;
-      g.textAlign = 'center';
-      g.textBaseline = 'middle';
-      g.fillText(String(value), r + Math.cos(angle) * (r - 54), r + Math.sin(angle) * (r - 54));
-    }
-  }
-  g.fillStyle = night ? '#4aa86a' : '#8a8478';
-  g.font = '22px Courier New, monospace';
-  g.textAlign = 'center';
-  g.fillText(label, r, r + 40);
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  return texture;
-}
-
-/** A small half dial (fuel, water): an arc with its two end letters and a label. */
-function halfFace(low: string, high: string, label: string, night: boolean): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 128;
-  canvas.height = 128;
-  const g = canvas.getContext('2d')!;
-  g.fillStyle = '#0d0d0c';
-  g.beginPath();
-  g.arc(64, 64, 64, 0, Math.PI * 2);
-  g.fill();
-  const ink = night ? '#7cf09a' : '#e4ded0';
-  g.strokeStyle = ink;
-  g.lineWidth = 4;
-  g.beginPath();
-  g.arc(64, 70, 44, Math.PI * 1.2, Math.PI * 1.8);
-  g.stroke();
-  g.fillStyle = ink;
-  g.font = 'bold 20px Courier New, monospace';
-  g.textAlign = 'center';
-  g.fillText(low, 26, 56);
-  g.fillText(high, 102, 56);
-  g.fillStyle = night ? '#4aa86a' : '#8a8478';
-  g.font = '15px Courier New, monospace';
-  g.fillText(label, 64, 104);
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  return texture;
-}
-
-/** A short text on a little canvas: lamp labels, the gear window, the radio's display. */
-class Label {
-  readonly texture: THREE.CanvasTexture;
-  private readonly canvas = document.createElement('canvas');
-  private last = '';
-  constructor(
-    width: number,
-    height: number,
-    private readonly font: string,
-    private readonly ink: string,
-    private readonly paper: string,
-  ) {
-    this.canvas.width = width;
-    this.canvas.height = height;
-    this.texture = new THREE.CanvasTexture(this.canvas);
-    this.texture.colorSpace = THREE.SRGBColorSpace;
-  }
-  set(text: string, ink = this.ink): void {
-    const key = `${text}|${ink}`;
-    if (key === this.last) return;
-    this.last = key;
-    const g = this.canvas.getContext('2d')!;
-    g.fillStyle = this.paper;
-    g.fillRect(0, 0, this.canvas.width, this.canvas.height);
-    g.fillStyle = ink;
-    g.font = this.font;
-    g.textBaseline = 'top';
-    // Wrapped on words, as many lines as fit.
-    const lines: string[] = [];
-    let line = '';
-    for (const word of text.split(' ')) {
-      const next = line ? `${line} ${word}` : word;
-      if (g.measureText(next).width > this.canvas.width - 8 && line) {
-        lines.push(line);
-        line = word;
-      } else line = next;
-    }
-    if (line) lines.push(line);
-    const size = Number.parseInt(this.font.match(/(\d+)px/)?.[1] ?? '16', 10);
-    const single = lines.length === 1;
-    g.textAlign = single ? 'center' : 'left';
-    lines.forEach((text, index) =>
-      g.fillText(text, single ? this.canvas.width / 2 : 4, single ? (this.canvas.height - size) / 2 : 3 + index * (size + 2)),
-    );
-    this.texture.needsUpdate = true;
-  }
-}
 
 interface Dial {
   needle: THREE.Object3D;
@@ -219,6 +123,12 @@ interface Lamp {
 
 /** How far the stalks lean up from level, out from the column. */
 const STALK_LEAN = 0.62;
+/**
+ * The wiper stalk stands steeper (owner, 21/12: "alavanca acima da chave"): it runs up between the
+ * tachometer's face and the ignition key and ends short of the two small gauges. Its speeds push
+ * it out along its own line, since a swing would cross the key or the tachometer.
+ */
+const WIPER = { x: -0.516, y: -0.29, lean: 0.899, push: 0.011 };
 
 export class Dash3D {
   private readonly renderer: THREE.WebGLRenderer;
@@ -231,6 +141,7 @@ export class Dash3D {
   private height = HEIGHT;
   private readonly wings: THREE.Group[] = [];
   private radioAt = new THREE.Vector3();
+  private offered = false;
   private readonly mini = new THREE.PerspectiveCamera(30, 1, 0.5, 60);
   private readonly dials: Dial[] = [];
   private readonly speed: Dial;
@@ -246,6 +157,14 @@ export class Dash3D {
   private readonly wiperStalk = new THREE.Group();
   private readonly lever = new THREE.Group();
   private readonly lamps: Record<string, Lamp> = {};
+  /** The toggle switches' levers, by action: each tilts between its positions. */
+  private readonly toggles: Record<string, { pivot: THREE.Group; positions: number }> = {};
+  /** The lit symbols over the switches (owner: "os ícones iluminados"), redrawn when they change. */
+  private readonly icons: Record<string, { paint: (lit: boolean) => void; lit: boolean | null }> = {};
+  /** The ignition key's head: upright off, a quarter turn on. */
+  private readonly ignitionKey = new THREE.Group();
+  /** The hazard's push button: its cap sinks in while on. */
+  private hazardCap: THREE.Mesh | null = null;
   private readonly clickable: THREE.Object3D[] = [];
   /** The miniature's screen, in the dash's own pixels (from the top left). */
   private screen = { x: 0, y: 0, w: 1, h: 1 };
@@ -260,6 +179,11 @@ export class Dash3D {
   private tx: THREE.Mesh = new THREE.Mesh();
   /** Seconds the RX lamp stays lit after the base speaks. */
   private heard = 0;
+  /** The motorcycles' handlebars, each built the first time it is ridden, and the one in use. */
+  private readonly bikes = new Map<string, Bars3D>();
+  private bars: Bars3D | null = null;
+  /** The last state shown (tests). */
+  shown: DashState | null = null;
   private readonly ambient = new THREE.HemisphereLight('#e8e4d8', '#2a2622', 1.6);
   private readonly key = new THREE.DirectionalLight('#fff2dc', 1.4);
 
@@ -314,9 +238,25 @@ export class Dash3D {
       button.onclick = () => {
         menu.classList.remove('open');
         const what = button.dataset.call;
-        if (what === 'ambulance' || what === 'tow' || what === 'blitz' || what === 'closure' || what === 'answer') actions.call(what);
+        if (what === 'ambulance' || what === 'tow' || what === 'blitz' || what === 'closure' || what === 'answer' || what === 'pass') actions.call(what);
       };
     }
+    // While it is open the numbers are the radio's, the same ones as on the handset (ui/kit.ts).
+    window.addEventListener(
+      'keydown',
+      (event) => {
+        if (!menu.classList.contains('open')) return;
+        const digit = /^Digit([1-6])$/.exec(event.code);
+        if (!digit && event.code !== 'Escape') return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        if (event.repeat) return;
+        const what = digit ? (['ambulance', 'tow', 'answer', 'pass', 'blitz', 'closure'] as const)[Number(digit[1]) - 1]! : 'close';
+        const button = menu.querySelector<HTMLButtonElement>(`[data-call="${what}"]`);
+        if (button?.style.display !== 'none') button?.click();
+      },
+      true,
+    );
   }
 
   private box(w: number, h: number, d: number, color: string, x: number, y: number, z: number, parent: THREE.Object3D = this.scene): THREE.Mesh {
@@ -397,6 +337,76 @@ export class Dash3D {
     this.lamps[name] = { mesh, label, text, color };
   }
 
+  /**
+   * A toggle switch (owner, 21/12: "chaves no painel... tipo um switch 3d de alavanquinhas"): a
+   * chrome bat out of a hex nut, tilting down (off), level and up. Two positions skip the middle.
+   * A red flip guard over the hazard's. The whole bezel takes the click.
+   */
+  private toggle(action: string, text: string, x: number, y: number, positions: 2 | 3, guard = false): void {
+    const nut = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.01, 6).rotateX(Math.PI / 2), ps1Material('#8a8478'));
+    nut.position.set(x, y, 0.016);
+    this.scene.add(nut);
+    const pivot = new THREE.Group();
+    pivot.position.set(x, y, 0.02);
+    const bat = new THREE.Mesh(new THREE.CylinderGeometry(0.005, 0.007, 0.046, 6).rotateX(Math.PI / 2), ps1Material('#d8d4ca'));
+    bat.position.z = 0.023;
+    const tip = new THREE.Mesh(new THREE.SphereGeometry(0.009, 6, 4), ps1Material('#efece4'));
+    tip.position.z = 0.047;
+    pivot.add(bat, tip);
+    this.scene.add(pivot);
+    if (guard) {
+      const cover = this.box(0.038, 0.007, 0.052, '#b8261a', x, y + 0.024, 0.042);
+      cover.rotation.x = 0.35;
+    }
+    const hitbox = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.07, 0.05), new THREE.MeshBasicMaterial({ visible: false }));
+    hitbox.position.set(x, y, 0.03);
+    hitbox.userData.action = action;
+    this.scene.add(hitbox);
+    this.clickable.push(hitbox);
+    this.legend(this.scene, text, x, y - 0.036, 0.054, 0.018);
+    this.toggles[action] = { pivot, positions };
+  }
+
+  /**
+   * A small backlit symbol: dim grey when off, in its colour when on. `shape` draws it in a
+   * 64x64 square with the pen already set.
+   */
+  private icon(name: string, x: number, y: number, size: number, color: string, shape: (g: CanvasRenderingContext2D) => void, z = 0.014): void {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 64;
+    const g = canvas.getContext('2d')!;
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    const plate = new THREE.Mesh(new THREE.PlaneGeometry(size, size), new THREE.MeshBasicMaterial({ map: texture, transparent: true }));
+    plate.position.set(x, y, z);
+    this.scene.add(plate);
+    const paint = (lit: boolean): void => {
+      g.clearRect(0, 0, 64, 64);
+      g.strokeStyle = g.fillStyle = lit ? color : '#9a9488';
+      g.lineWidth = 7;
+      g.lineCap = g.lineJoin = 'round';
+      if (lit) {
+        g.shadowColor = color;
+        g.shadowBlur = 10;
+      } else g.shadowBlur = 0;
+      shape(g);
+      texture.needsUpdate = true;
+    };
+    paint(false);
+    this.icons[name] = { paint, lit: false };
+  }
+
+  /** The hazard as a real car has it: a square red push button with the white triangle, lit while on. */
+  private hazardButton(x: number, y: number): void {
+    this.box(0.062, 0.062, 0.012, '#141312', x, y, 0.012);
+    const cap = this.box(0.052, 0.052, 0.02, '#8a1a12', x, y, 0.026);
+    this.hazardCap = cap;
+    cap.userData.action = 'alerta';
+    this.clickable.push(cap);
+    this.icon('alerta', x, y, 0.05, '#ff5a3a', SYMBOL.alerta, 0.0365);
+    this.legend(this.scene, 'ALERTA', x, -0.111, 0.054, 0.018);
+  }
+
   private knob(parent: THREE.Object3D, x: number, y: number, radius: number): void {
     const knob = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius * 1.08, 0.03, 10).rotateX(Math.PI / 2), ps1Material('#141312'));
     knob.position.set(x, y, 0.068);
@@ -453,19 +463,35 @@ export class Dash3D {
     lamps.forEach(([name, text, color], index) => this.lamp(name, text, color, 0.0 + (index % 2) * 0.125, 0.1 - Math.floor(index / 2) * 0.05));
     this.lamp('esquerda', '◄', '#7cff8a', 0.0, -0.0375);
     this.lamp('direita', '►', '#7cff8a', 0.125, -0.0375);
-    this.lamp('farol', 'FAROL', '#7cff8a', 0.0, -0.075, true);
-    this.lamp('giroflex', 'GIROFLEX', '#8ac8ff', 0.125, -0.075, true);
+    // FAROL and GIROFLEX light up here; the switches below the display work them.
+    this.lamp('farol', 'FAROL', '#7cff8a', 0.0, -0.075);
+    this.lamp('giroflex', 'GIROFLEX', '#8ac8ff', 0.125, -0.075);
     // Red while unfastened (blinking on the move), dark once it clicks in.
-    this.lamp('cinto', 'CINTO', '#ff3a1a', 0.0625, -0.1125, true);
+    this.lamp('cinto', 'CINTO', '#ff3a1a', 0.0, -0.1125, true);
+    // Amber while a 4x4 has all four wheels engaged (4, or a click).
+    this.lamp('4x4', '4x4', '#ffb020', 0.125, -0.1125, true);
 
     // The little green display along the top: clock, road and km.
     const info = new THREE.Mesh(new THREE.PlaneGeometry(0.27, 0.069), new THREE.MeshBasicMaterial({ map: this.info.texture }));
     info.position.set(0.355, 0.085, 0.02);
     this.box(0.29, 0.085, 0.02, '#3a3834', 0.355, 0.085, 0.005);
     this.scene.add(info);
-    // The hazard switch: a big red-triangle button, under the display.
-    this.lamp('alerta', '▲ ALERTA', '#ff3a1a', 0.29, 0.0, true);
+    // The switch bank on its own plate under that: lights and giroflex (off, slow, fast) with
+    // their symbols lit over them, the hazard's red push button, the wiper (off, slow, fast).
+    this.box(0.32, 0.15, 0.012, '#191817', 0.33, -0.055, 0.006);
+    this.toggle('farol', 'FAROL', 0.205, -0.075, 2);
+    this.icon('farol', 0.205, -0.01, 0.046, '#7cff8a', SYMBOL.farol);
+    this.toggle('giroflex', 'GIRO', 0.262, -0.075, 2);
+    this.icon('giroflex', 0.262, -0.01, 0.046, '#6ab8ff', SYMBOL.giroflex);
+    // The siren's selector (owner, 21/12: the fourth switch picks the siren's sound; the wiper
+    // is on its stalk): down silent, level the wail, up the yelp.
+    this.toggle('sirene', 'SIRENE', 0.319, -0.075, 3);
+    this.icon('sirene', 0.319, -0.01, 0.046, '#ffcf4a', SYMBOL.sirene);
+    this.toggle('holofote', 'HOLOF.', 0.376, -0.075, 2);
+    this.icon('holofote', 0.376, -0.01, 0.046, '#fff2b0', SYMBOL.holofote);
+    this.hazardButton(0.44, -0.07);
 
+    this.buildKey();
     this.buildWheel();
     this.buildLever();
     this.buildRadio();
@@ -501,30 +527,68 @@ export class Dash3D {
     ] as const) {
       // Out of the column's shroud, low behind the wheel, leaning up and out: from the seat
       // only their ends show, past the rim (owner's sketch, 21/12).
-      stalk.position.set(-0.62 + side * 0.06, -0.24, 0.165);
-      stalk.rotation.z = side * STALK_LEAN;
+      const wiper = action === 'limpador';
+      stalk.position.set(wiper ? WIPER.x : -0.62 + side * 0.06, wiper ? WIPER.y : -0.24, 0.165);
+      stalk.rotation.z = wiper ? WIPER.lean : side * STALK_LEAN;
       this.front.add(stalk);
-      const arm = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.026, 0.026), ps1Material(color));
+      const arm = new THREE.Mesh(new THREE.BoxGeometry(0.36, wiper ? 0.019 : 0.026, 0.026), ps1Material(color));
       arm.position.x = side * 0.18;
-      // The wiper stalk clicks through its speeds; the indicators go by Z, X and V.
-      if (action === 'limpador') {
-        arm.userData.action = action;
-        this.clickable.push(arm);
-      }
-      const tip = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.032, 0.032), ps1Material('#6a655c'));
+      // Only the grey end takes the click, on both stalks (owner, 21/12); the arm does nothing.
+      const tip = new THREE.Mesh(new THREE.BoxGeometry(0.05, wiper ? 0.026 : 0.032, 0.032), ps1Material('#6a655c'));
       tip.position.x = side * 0.37;
-      if (action === 'limpador') {
+      if (wiper) {
         tip.userData.action = action;
         this.clickable.push(tip);
       }
       stalk.add(arm, tip);
+      // The indicator's end: its upper half is a nudge up (right), its lower half, down (left).
+      if (action === 'seta') {
+        for (const [dy, name] of [[0.01, 'setaCima'], [-0.01, 'setaBaixo']] as const) {
+          const zone = new THREE.Mesh(new THREE.BoxGeometry(0.054, 0.02, 0.036), new THREE.MeshBasicMaterial({ visible: false }));
+          zone.position.set(side * 0.37, dy, 0);
+          zone.userData.action = name;
+          stalk.add(zone);
+          this.clickable.push(zone);
+        }
+      }
     }
+  }
+
+  /**
+   * The ignition on the column's right (owner, 21/12): a chrome barrel, the key's black head
+   * and its ring of keys. Upright is off; a click turns it a quarter round, and back.
+   */
+  private buildKey(): void {
+    // Owner's mark, 21/12: in the gap between the wheel's rim and the wiper stalk. It is drawn
+    // with them and stands nearer than both, so neither covers it, even with the wiper on.
+    const x = -0.299;
+    const y = -0.089;
+    const z = 0.2;
+    const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.032, 0.02, 10).rotateX(Math.PI / 2), ps1Material('#a8a49a'));
+    barrel.position.set(x, y, z);
+    this.front.add(barrel);
+    this.ignitionKey.position.set(x, y, z + 0.015);
+    const blade = new THREE.Mesh(new THREE.BoxGeometry(0.006, 0.02, 0.02), ps1Material('#c8c4ba'));
+    blade.position.z = 0.0;
+    const head = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.04, 0.008), ps1Material('#1e1d1b'));
+    head.position.set(0, 0.012, 0.014);
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.012, 0.003, 4, 10), ps1Material('#c8c4ba'));
+    ring.position.set(0, -0.017, 0.016);
+    this.ignitionKey.add(blade, head, ring);
+    this.front.add(this.ignitionKey);
+    const hitbox = new THREE.Mesh(new THREE.CylinderGeometry(0.033, 0.033, 0.03, 12).rotateX(Math.PI / 2), new THREE.MeshBasicMaterial({ visible: false }));
+    // No wider than the barrel: the stalk passes just above and must not turn the key.
+    hitbox.position.set(x, y, z + 0.005);
+    hitbox.userData.action = 'ignicao';
+    this.front.add(hitbox);
+    this.clickable.push(hitbox);
   }
 
   /** The gear lever coming up from the tunnel, its knob leaning into the gate of the gear. */
   private buildLever(): void {
     const lever = this.lever;
-    lever.position.set(0.44, -0.15, 0.06);
+    // Right of the switch bank, clear of the radio.
+    lever.position.set(0.53, -0.15, 0.06);
     this.scene.add(lever);
     const boot = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.05, 0.05, 8), ps1Material('#141312'));
     boot.position.y = 0.02;
@@ -535,10 +599,14 @@ export class Dash3D {
     lever.add(boot, stick, knob);
   }
 
+  private radioOnScreen(): THREE.Vector3 {
+    return this.bars ? this.bars.radioOnScreen() : this.radioAt.clone().project(this.camera);
+  }
+
   /** Where the radio is across the page (px), for the balloon over it. */
   radioAnchor(): number {
     const rect = this.canvas.getBoundingClientRect();
-    const at = this.radioAt.clone().project(this.camera);
+    const at = this.radioOnScreen();
     return rect.left + ((at.x + 1) / 2) * rect.width;
   }
 
@@ -582,6 +650,12 @@ export class Dash3D {
     const width = this.canvas.clientWidth;
     if (width === this.width || width === 0) return;
     this.width = width;
+    if (this.bars) {
+      this.height = this.bars.fit(width);
+      this.canvas.style.height = `${this.height}px`;
+      this.renderer.setSize(width, this.height, false);
+      return;
+    }
     const frame = Math.round(Math.max(MIN_HEIGHT, Math.min(HEIGHT, width * HEIGHT_SHARE)));
     this.camera.aspect = width / frame;
     this.camera.clearViewOffset();
@@ -711,8 +785,8 @@ export class Dash3D {
   }
 
   private hit(event: PointerEvent): THREE.Object3D | null {
-    this.raycaster.setFromCamera(this.pointer(event), this.camera);
-    return this.raycaster.intersectObjects(this.clickable, false)[0]?.object ?? null;
+    this.raycaster.setFromCamera(this.pointer(event), this.bars?.camera ?? this.camera);
+    return this.raycaster.intersectObjects(this.bars?.clickable ?? this.clickable, false)[0]?.object ?? null;
   }
 
   /** Whether the pointer is over the dash's own surface (not the clear sky above the sides). */
@@ -720,8 +794,8 @@ export class Dash3D {
     const rect = this.canvas.getBoundingClientRect();
     if (event.clientY < rect.top || event.clientX < rect.left || event.clientX > rect.right) return false;
     const pointer = new THREE.Vector2(((event.clientX - rect.left) / rect.width) * 2 - 1, -(((event.clientY - rect.top) / rect.height) * 2 - 1));
-    this.raycaster.setFromCamera(pointer, this.camera);
-    return this.raycaster.intersectObjects([...this.scene.children, ...this.front.children], true).length > 0;
+    this.raycaster.setFromCamera(pointer, this.bars?.camera ?? this.camera);
+    return this.raycaster.intersectObjects(this.bars ? this.bars.scene.children : [...this.scene.children, ...this.front.children], true).length > 0;
   }
 
   private click(event: PointerEvent): void {
@@ -729,29 +803,45 @@ export class Dash3D {
     const action = target?.userData.action as string | undefined;
     if (action === 'farol') this.actions.lamps();
     else if (action === 'giroflex') this.actions.siren();
+    else if (action === 'sirene') this.actions.tone();
+    else if (action === 'holofote') this.actions.spotlight();
+    else if (action === 'ignicao') this.actions.ignition();
+    else if (action === 'setaCima') this.actions.turn('right');
+    else if (action === 'setaBaixo') this.actions.turn('left');
     else if (action === 'cinto') this.actions.belt();
+    else if (action === '4x4') this.actions.awd();
     else if (action === 'alerta') this.actions.hazard();
     else if (action === 'limpador') this.actions.wiper();
-    else if (action === 'radio') {
-      if (!this.reach) {
-        this.radioText.set('Fora do alcance: entre na viatura ou encoste na janela do motorista.', '#5a8a4a');
-        // Shown until the next line from the base, or the next update.
-        this.lastRadio = '\u0000';
-        return;
-      }
-      // The menu opens over the radio.
-      const rect = this.canvas.getBoundingClientRect();
-      const at = this.radioAt.clone().project(this.camera);
-      this.menu.style.left = `${rect.left + ((at.x + 1) / 2) * rect.width}px`;
-      this.menu.style.bottom = `${window.innerHeight - rect.top + 6}px`;
-      this.menu.classList.toggle('open');
-    } else this.menu.classList.remove('open');
+    else if (action === 'radio') this.toggleRadio(this.reach);
+    else this.menu.classList.remove('open');
+  }
+
+  /** R, or a click on the radio: what to call, over it. */
+  toggleRadio(reach: boolean, offered = this.offered): void {
+    if (!reach) {
+      this.radioText.set('Fora do alcance: entre na viatura ou encoste na janela do motorista.', '#5a8a4a');
+      // Shown until the next line from the base, or the next update.
+      this.lastRadio = '\u0000';
+      return;
+    }
+    const rect = this.canvas.getBoundingClientRect();
+    const at = this.radioOnScreen();
+    this.menu.style.left = `${rect.left + ((at.x + 1) / 2) * rect.width}px`;
+    this.menu.style.bottom = `${window.innerHeight - rect.top + 6}px`;
+    this.offer(offered);
+    this.menu.classList.toggle('open');
+  }
+
+  /** The buttons for a call are there only while the Central is offering one. */
+  private offer(offered: boolean): void {
+    this.offered = offered;
+    for (const button of this.menu.querySelectorAll<HTMLButtonElement>('[data-call="answer"],[data-call="pass"]')) button.style.display = offered ? '' : 'none';
   }
 
   update(state: DashState, dt: number): void {
-    const angle = (value: number, max: number): number => SWEEP / 2 - (Math.max(0, Math.min(max, value)) / max) * SWEEP;
-    this.speed.needle.rotation.z = angle(state.kmh, 160);
-    this.revs.needle.rotation.z = angle(state.rpm / 1000, 6);
+    this.shown = state;
+    this.speed.needle.rotation.z = needleAngle(state.kmh, 160);
+    this.revs.needle.rotation.z = needleAngle(state.rpm / 1000, 6);
     const fuel = state.tank > 0 ? state.fuel / state.tank : 0;
     this.fuelNeedle.rotation.z = 0.9 - fuel * 1.8;
     this.tempNeedle.rotation.z = 0.9 - (0.35 + state.heat * 0.65) * 1.8;
@@ -774,6 +864,7 @@ export class Dash3D {
       direita: state.right,
       farol: state.lamps,
       giroflex: state.siren,
+      '4x4': state.awd,
       cinto: !state.belted && (!state.moving || performance.now() % 800 < 450),
       alerta: state.hazard,
     };
@@ -782,22 +873,46 @@ export class Dash3D {
       lamp.label.set(lamp.text, on ? lamp.color : '#6a655c');
       lamp.mesh.position.z = lamp.mesh.userData.action ? (on ? 0.02 : 0.03) : 0.012;
     }
+    const level: Record<string, number> = {
+      farol: state.lamps ? 1 : 0,
+      giroflex: state.giroflex ? 1 : 0,
+      sirene: state.sirenTone,
+      holofote: state.searchlight ? 1 : 0,
+    };
+    // The symbols: the hazard's triangle blinks with the lamps, the others stay lit.
+    const shine: Record<string, boolean> = { farol: state.lamps, giroflex: state.giroflex, sirene: state.giroflex && state.sirenTone > 0, holofote: state.searchlight, alerta: state.hazard };
+    for (const [name, icon] of Object.entries(this.icons)) {
+      const on = shine[name] ?? false;
+      if (icon.lit !== on) icon.paint(on);
+      icon.lit = on;
+    }
+    if (this.hazardCap) {
+      this.hazardCap.position.z = state.hazardOn ? 0.02 : 0.026;
+      (this.hazardCap.material as THREE.MeshLambertMaterial).color?.set(state.hazard ? '#d8321e' : '#8a1a12');
+    }
+    this.ignitionKey.rotation.z = state.ignition ? -Math.PI / 2 : 0;
+    for (const [name, toggle] of Object.entries(this.toggles)) {
+      // Down is off; a two-way switch goes straight up.
+      const step = Math.min(toggle.positions - 1, level[name] ?? 0) / (toggle.positions - 1);
+      toggle.pivot.rotation.x = 0.55 - step * 1.1;
+    }
     this.reach = state.radioReach;
+    this.ride(state, dt);
     this.info.set(state.info);
     this.wheel.rotation.z = state.steer * 5;
     this.turnStalk.rotation.z = -STALK_LEAN + (state.indicator === 'right' ? 0.18 : state.indicator === 'left' ? -0.18 : 0);
-    this.wiperStalk.rotation.z = STALK_LEAN - state.wiper * 0.12;
+    const out = state.wiper * WIPER.push;
+    this.wiperStalk.position.set(WIPER.x + Math.cos(WIPER.lean) * out, WIPER.y + Math.sin(WIPER.lean) * out, 0.165);
     // The H gate: 1 3 5 across the top, 2 4 R along the bottom.
     const gate: Record<string, [number, number]> = { '1': [-1, 1], '2': [-1, -1], '3': [0, 1], '4': [0, -1], '5': [1, 1], R: [1, -1] };
     const [column, row] = gate[state.gear] ?? [0, 0];
     this.lever.rotation.z = -column * 0.22;
     this.lever.rotation.x = -row * 0.25;
-    const answer = this.menu.querySelector<HTMLButtonElement>('[data-call="answer"]');
-    if (answer) answer.style.display = state.offered ? '' : 'none';
+    this.offer(state.offered);
     const blitz = this.menu.querySelector<HTMLButtonElement>('[data-call="blitz"]');
-    if (blitz) blitz.textContent = state.blitz ? 'Desmontar blitz' : 'Montar blitz';
+    if (blitz) blitz.textContent = state.blitz ? '5 Desmontar blitz' : '5 Montar blitz';
     const closed = this.menu.querySelector<HTMLButtonElement>('[data-call="closure"]');
-    if (closed) closed.textContent = state.closed ? 'Liberar a pista' : 'Interditar a pista';
+    if (closed) closed.textContent = state.closed ? '6 Liberar a pista' : '6 Interditar a pista';
     if (!state.radioReach) this.menu.classList.remove('open');
     this.heard = Math.max(0, this.heard - dt);
     (this.rx.material as THREE.MeshBasicMaterial).color.set(this.heard > 0 && Math.floor(this.heard * 8) % 2 === 0 ? '#5aff5a' : '#173a17');
@@ -815,12 +930,38 @@ export class Dash3D {
     this.orbit += dt * 0.5;
   }
 
+  /** Puts the ridden motorcycle's handlebars in the strip, or the car's dashboard back. */
+  private ride(state: DashState, dt: number): void {
+    const { bike } = state;
+    const key = bike && `${bike.kind} ${bike.paint}`;
+    let bars = key ? this.bikes.get(key) : null;
+    if (bike && key && !bars) this.bikes.set(key, (bars = new Bars3D(bike.kind, bike.paint)));
+    if (this.bars !== (bars ?? null)) {
+      this.bars = bars ?? null;
+      // The strip's height is another: fit() works it out again.
+      this.width = 0;
+      this.menu.classList.remove('open');
+    }
+    bars?.update(state, dt, this.menu.classList.contains('open'));
+  }
+
+  /** The picture the ridden motorcycle's mirrors want; null in anything else. */
+  get rear(): { w: number; h: number; spread: number } | null {
+    return this.bars?.rear ?? null;
+  }
+
+  /** Shows in those mirrors what is behind. */
+  reflect(picture: HTMLCanvasElement): void {
+    this.bars?.reflect(picture);
+  }
+
   /** Draws the dash, then the miniature of `car` (its meshes on MINI_LAYER) on its screen. */
   render(road: THREE.Scene, car: THREE.Object3D): void {
     const renderer = this.renderer;
     this.fit();
     renderer.setScissorTest(false);
     renderer.clear();
+    if (this.bars) return renderer.render(this.bars.scene, this.bars.camera);
     renderer.render(this.scene, this.camera);
     // The screen's corners, projected, give the miniature's viewport.
     const [a, b] = this.screenCorners.map((corner) => corner.clone().project(this.camera));

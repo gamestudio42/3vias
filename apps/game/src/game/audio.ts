@@ -43,6 +43,14 @@ interface EngineSound {
   /** Turns slower than the physics' revs say (its idle is 900 for everyone). */
   gearing: number;
   loud: number;
+  /**
+   * A motorcycle's, which revs three times as high as a car (owner, 21/12: he did not like the
+   * 125's sound, "fino demais"; sped up like the cars', its note went up into a whine). Here the revs only
+   * change how often it fires: the pipe's own notes stay where they are. Each is [Hz, Q, dB].
+   */
+  pipe?: [number, number, number][];
+  /** What it idles at, rpm; it still reaches the red line at the red line. */
+  idle?: number;
 }
 
 const ENGINES: Record<VehicleKind, EngineSound> = {
@@ -54,10 +62,24 @@ const ENGINES: Record<VehicleKind, EngineSound> = {
   sedan: { cylinders: 4, uneven: 0.05, tone: 110, decay: 34, clatter: 0.08, gearing: 0.95, loud: 0.75 },
   // Air-cooled boxer: uneven beat and a fan.
   van: { cylinders: 4, uneven: 0.35, tone: 150, decay: 30, clatter: 0.4, gearing: 1, loud: 0.95 },
+  // The officers' old cars: the same air-cooled boxer, smaller and rattlier.
+  beetle: { cylinders: 4, uneven: 0.38, tone: 160, decay: 32, clatter: 0.45, gearing: 1.05, loud: 0.9 },
+  wagon: { cylinders: 4, uneven: 0.36, tone: 155, decay: 31, clatter: 0.42, gearing: 1.02, loud: 0.9 },
+  // A small water-cooled four up front.
+  notch: { cylinders: 4, uneven: 0.07, tone: 125, decay: 36, clatter: 0.1, gearing: 1, loud: 0.8 },
   // Diesels: slow, deep and knocking.
   truck: { cylinders: 6, uneven: 0.1, tone: 62, decay: 18, clatter: 0.5, gearing: 0.75, loud: 1.4 },
   bus: { cylinders: 6, uneven: 0.08, tone: 56, decay: 16, clatter: 0.38, gearing: 0.75, loud: 1.3 },
-  moto: { cylinders: 1, uneven: 0.1, tone: 170, decay: 30, clatter: 0.15, gearing: 1, loud: 0.8 },
+  // Four in line, high and smooth.
+  policeMoto: {
+    cylinders: 4, uneven: 0.07, tone: 170, decay: 0, clatter: 0.12, gearing: 1, loud: 0.6, idle: 1050,
+    pipe: [[72, 0.9, 13], [170, 1.1, 10], [480, 1.2, 6], [2600, 0.7, -8]],
+  },
+  // One small cylinder: a dry pop each time, never two alike.
+  moto: {
+    cylinders: 1, uneven: 0.55, tone: 120, decay: 0, clatter: 0.4, gearing: 1, loud: 0.5, idle: 1500,
+    pipe: [[78, 0.9, 13], [190, 1.2, 10], [560, 1.4, 5], [2400, 0.7, -9]],
+  },
 };
 
 const BASE_RPM = 1800;
@@ -76,8 +98,36 @@ function scaleToRms(data: Float32Array, rms: number): void {
   for (let i = 0; i < data.length; i += 1) data[i] = Math.tanh((data[i] ?? 0) * gain);
 }
 
+/** Bare puffs of gas for a motorcycle's pipe to shape: one short push per firing, a little pull after it, some hiss. */
+function popLoop(sound: EngineSound): { seconds: number; fill: Fill } {
+  const cycles = 48;
+  return {
+    seconds: (120 / BASE_RPM) * cycles,
+    fill(data, rate) {
+      const total = cycles * sound.cylinders;
+      const width = 1 / (sound.tone * 2 * Math.PI);
+      const length = Math.floor(width * 9 * rate);
+      for (let shot = 0; shot < total; shot += 1) {
+        const cylinder = shot % sound.cylinders;
+        const at = ((shot + (Math.random() - 0.5) * 0.09 * sound.uneven) / total) * data.length;
+        const force = 1 + (sound.cylinders > 1 ? Math.sin(cylinder * 1.7 + 0.6) * sound.uneven : 0) + (Math.random() - 0.5) * sound.uneven * 0.8;
+        let hiss = 0;
+        for (let i = 0; i < length; i += 1) {
+          const t = i / rate / width;
+          hiss += (Math.random() * 2 - 1 - hiss) * 0.6;
+          const push = t * Math.exp(1 - t) - 0.35 * Math.max(0, t - 1.5) * Math.exp(2.5 - t);
+          const index = (((Math.floor(at) + i) % data.length) + data.length) % data.length;
+          data[index] = (data[index] ?? 0) + force * (push + hiss * sound.clatter * Math.exp(-t * 0.6));
+        }
+      }
+      scaleToRms(data, 0.25);
+    },
+  };
+}
+
 /** The exhaust: one damped thump per firing, wrapped round so the loop has no seam. */
 function engineLoop(sound: EngineSound): { seconds: number; fill: Fill } {
+  if (sound.pipe) return popLoop(sound);
   const cycle = 120 / BASE_RPM;
   return {
     seconds: cycle * CYCLES,
@@ -358,11 +408,21 @@ export class RoadAudio {
     voice.gain.gain.setValueAtTime(0, now);
     if (!vehicle) return;
     const kind = vehicle.model.kind;
+    const { pipe } = ENGINES[kind];
     const { seconds, fill } = engineLoop(ENGINES[kind]);
     const source = this.context.createBufferSource();
     source.buffer = this.buffer(`engine-${kind}`, seconds, fill);
     source.loop = true;
-    source.connect(voice.filter);
+    let out: AudioNode = source;
+    for (const [hertz, q, db] of pipe ?? []) {
+      const note = this.context.createBiquadFilter();
+      note.type = 'peaking';
+      note.frequency.value = hertz;
+      note.Q.value = q;
+      note.gain.value = db;
+      out = out.connect(note);
+    }
+    out.connect(voice.filter);
     source.start(now, Math.random() * seconds);
     voice.source = source;
   }
@@ -374,7 +434,9 @@ export class RoadAudio {
     const place = this.place(heard, v.x, v.z);
     // Pitch rises coming, falls going.
     const doppler = close ? 1 : SPEED_OF_SOUND / (SPEED_OF_SOUND + ((v.vx - heard.player.vx) * place.dx + (v.vz - heard.player.vz) * place.dz) / Math.max(4, place.distance));
-    this.to(voice.source.playbackRate, ((v.rpm * sound.gearing) / BASE_RPM) * doppler, 0.09);
+    const { redline } = v.spec;
+    const rpm = sound.idle ? sound.idle + ((v.rpm - 900) * (redline - sound.idle)) / (redline - 900) : v.rpm * sound.gearing;
+    this.to(voice.source.playbackRate, (rpm / BASE_RPM) * doppler, 0.09);
     const revs = Math.min(1, v.rpm / v.spec.redline);
     const load = v.throttle;
     // Off the throttle the exhaust closes up; on it, it opens and barks.
@@ -432,9 +494,11 @@ export class RoadAudio {
     let pan = 0;
     for (const v of [player, ...heard.others]) {
       const slide = Math.max(v.slideFront, v.slideRear, v.braking * 0.45);
-      if (slide < 0.2 || v.speed < 2 || v.rolledOver) continue;
+      // Wheels spinning on the spot sing as loud as a car sliding.
+      const slip = Math.max(v.speed, v.wheelspin * 1.5);
+      if (slide < 0.2 || slip < 2 || v.rolledOver) continue;
       const place = this.place(heard, v.x, v.z);
-      const loud = Math.min(1, (slide - 0.2) * 1.6) * Math.min(1, v.speed / 9) * (v === player ? 1 : place.near * 1.3);
+      const loud = Math.min(1, (slide - 0.2) * 1.6) * Math.min(1, slip / 9) * (v === player ? 1 : place.near * 1.3);
       if (v.surface === 'asphalt') {
         // Wet rubber hisses more than it sings.
         const sings = loud * (1 - 0.7 * heard.wet);

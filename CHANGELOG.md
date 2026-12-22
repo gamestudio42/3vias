@@ -12,6 +12,46 @@ Como o número anda:
 
 ---
 
+## Alfa 0.2.0 (22 de dezembro de 2026)
+
+A campanha abriu, com os dois primeiros atos, e o jogo ganhou moto, plantações, obras de alvenaria e um racha. Um jogo salvo no alfa 0.1.0 não continua nesta versão: comece um novo.
+
+**A campanha**
+- Primeiro ato: você chega como sargento novo num posto pronto e o capitão ensina o serviço, um dia de cada vez, até a promoção.
+- Segundo ato: a chefia de um posto só seu, erguido do terreno vazio, com verba liberada a cada etapa.
+- Casos que duram semanas: pistas, visitas, um caminhão que passa de madrugada e escolhas que voltam para cobrar.
+- O PC velho do posto cuida de escala, fichas, boletins, folha de pagamento e obras.
+
+**A moto**
+- A Marimbondo 750 da PRB já está no modo livre e chega ao posto da campanha quando a garagem fica pronta.
+- O piloto deita no tanque para correr mais ou joga o corpo para trás para frear melhor. Demais, empina e cai.
+- Ela cai se atravessar, desliza, perde peças, e o policial a ergue do chão se não estragou muito.
+
+**A equipe**
+- Cada policial tem equipamento, cinco espaços e quatro habilidades que sobem com o uso.
+- O HT leva o rádio a pé, longe da viatura.
+- Os policiais chegam e vão embora nos próprios carros velhos, e o pessoal civil vem no ônibus da firma.
+
+**O posto**
+- Obras com pedreiros, caminhão de material e entregadores, que andam pelo relógio do jogo.
+- A sede abre por dentro, e as portas abrem e fecham com E.
+- A mureta e a guarita da frente saíram do acostamento: quem você manda parar ali não bate mais nelas.
+
+**A rodovia**
+- Cana, café e pasto que o carro derruba, cada um com o seu estrago.
+- Carros velhos no trânsito, uns gastos, outros que pifam e encostam.
+- Dois carros tirando racha na RE-34: ligue o giroflex e mande encostar.
+- Retrovisor que mostra a estrada atrás.
+- Tela de carregamento: o jogo só aparece com o mapa pronto.
+
+**Racha (teste)**
+- No menu principal: escolha um dos veículos do jogo, segure o giro na largada e corra até Ribeirão Negro com a polícia atrás.
+- Se bater, a polícia atende até o fim: apaga o fogo, socorre, chama o guincho e reabre a pista.
+
+**Teclas que mudaram**
+- R é sempre o rádio. Recomeçar depois de capotar ou cair passou para o Backspace.
+- Esc fecha o mapa e a situação do posto.
+
 ## Alfa 0.1.0 (21 de dezembro de 2026)
 
 O primeiro alfa público: o modo livre, com o posto pronto e a rodovia inteira para patrulhar. A campanha vem numa próxima versão, depois de bem testada.

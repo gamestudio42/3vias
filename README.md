@@ -25,10 +25,10 @@
   <a href="https://gamestudio42.github.io/3vias/"><img src="docs/screenshots/cover.jpg" alt="The Três Vias title: the yellow 3, the ticket pad and the mountain road" width="800"></a>
 </p>
 
-> **Alpha 0.1.0.** This first public alpha is **free play**: the post already built, the patrol
-> car, the civilian pickup and the tow pickup in the yard. **A campaign is coming** in a later
-> version, once it has been played a lot: start as a desk hand at a finished post, then build one
-> from nothing.
+> **Alpha 0.2.0.** The **campaign** is open with its first two acts: a new sergeant learns the job
+> at a finished post, then is promoted to raise one from an empty lot. **Free play** has the post
+> already built, with the patrol car, the highway motorcycle, the civilian pickup and the tow
+> pickup in the yard.
 
 ## See the work
 
@@ -59,8 +59,8 @@ The ambulance crew carries the stretcher to the casualty.
 The tow driver walks the cable from the truck to the wreck.
 </td>
 <td align="center" width="50%" valign="top">
-<img src="docs/screenshots/new-game.jpg" alt="The new game screen: campaign coming soon, free play" width="460"><br>
-Free play now; the campaign is coming.
+<img src="docs/screenshots/new-game.jpg" alt="The new game screen: campaign or free play" width="460"><br>
+The campaign, or free play with the post already built.
 </td>
 </tr>
 </table>
@@ -87,7 +87,9 @@ Open **[gamestudio42.github.io/3vias](https://gamestudio42.github.io/3vias/)**.
 | Siren and lights, gears | `T`; `Q` and `E` |
 | On foot: aim, help, stop a driver | The mouse aims; `E`; right button |
 | Guns (signed out at the armoury) | `1` to `4`, click fires |
-| Radio: ambulance, tow, roadblock | Click RÁDIO on the dashboard |
+| Radio: calls, ambulance, tow, roadblock | `R`, in the car, on the motorcycle or on foot |
+| Motorcycle: tuck in, lean back | `↑`, `↓` |
+| Officers' equipment, map | `6`, `Tab` |
 | Tow pickup controls | `E` standing at its tail |
 | Build the post, the team | `O`, `P` |
 | Pause, all the keys | `Esc`, `F1` |

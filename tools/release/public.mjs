@@ -3,7 +3,8 @@
 // local branch `publico`, without the internal documents. It never pushes: that waits for the
 // owner's yes.
 //
-//   node tools/release/public.mjs     -> a new commit on `publico` with main's tree, minus INTERNAL
+//   node tools/release/public.mjs          -> a new commit on `publico` with main's tree, minus INTERNAL
+//   node tools/release/public.mjs HEAD     -> the same from another branch or commit
 //
 // `publico` has its own history, one commit per publish, so the internal files never appear in it,
 // not even in old commits. It does not touch the working tree or the checked-out branch.
@@ -29,12 +30,13 @@ export const INTERNAL = [
 ];
 
 const root = join(import.meta.dirname, '..', '..');
+const source = process.argv[2] ?? 'main';
 const git = (args, env) => execFileSync('git', args, { cwd: root, encoding: 'utf8', env: { ...process.env, ...env } }).trim();
 
 const dir = mkdtempSync(join(tmpdir(), 'tresvias-public-'));
 const env = { GIT_INDEX_FILE: join(dir, 'index') };
 try {
-  git(['read-tree', 'main'], env);
+  git(['read-tree', source], env);
   git(['rm', '-r', '--cached', '--quiet', '--ignore-unmatch', '--', ...INTERNAL], env);
   const tree = git(['write-tree'], env);
   let parent = '';
@@ -44,10 +46,10 @@ try {
     parent = '';
   }
   if (parent && git(['rev-parse', `${parent}^{tree}`]) === tree) {
-    console.log('publico já está igual ao main (sem os internos).');
+    console.log(`publico já está igual a ${source} (sem os internos).`);
   } else {
-    const version = JSON.parse(git(['show', 'main:package.json'])).version;
-    const message = `Três Vias ${version}\n\nPublic tree of main ${git(['rev-parse', '--short', 'main'])}, internal documents left out.`;
+    const version = JSON.parse(git(['show', `${source}:package.json`])).version;
+    const message = `Três Vias ${version}\n\nPublic tree of ${git(['rev-parse', '--short', source])}, internal documents left out.`;
     const commit = git(['commit-tree', tree, ...(parent ? ['-p', parent] : []), '-m', message]);
     git(['update-ref', 'refs/heads/publico', commit]);
     console.log(`publico → ${commit.slice(0, 7)} (${version}). Nada foi enviado.`);

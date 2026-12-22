@@ -19,8 +19,56 @@
         margin: 0;
         height: 100%;
         overflow: hidden;
-        background: #9aa59a;
+        background: #14120e;
         font-family: 'Courier New', ui-monospace, Consolas, monospace;
+      }
+      /* Until the game is ready to play (ui/loading.ts moves the bar and takes this away). */
+      #loading {
+        position: fixed;
+        inset: 0;
+        z-index: 100;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 22px;
+        background: radial-gradient(ellipse at center, #2a261e 0%, #14120e 75%);
+        color: var(--paper);
+        transition: opacity 0.35s;
+      }
+      #loading.done {
+        opacity: 0;
+        pointer-events: none;
+      }
+      #loading img {
+        width: min(680px, 86vw);
+        height: auto;
+      }
+      #loading p {
+        margin: 0;
+        font-size: 15px;
+        letter-spacing: 0.06em;
+      }
+      /* A stretch of road: the yellow line is painted along it as the game loads. */
+      #loading .road {
+        width: min(460px, 80vw);
+        height: 20px;
+        display: flex;
+        align-items: center;
+        overflow: hidden;
+        background: #33312c;
+        border: solid #5a4e3a;
+        border-width: 2px 0;
+      }
+      #loading .road i {
+        width: 100%;
+        height: 4px;
+        background: repeating-linear-gradient(90deg, transparent 0 10px, var(--accent) 10px 30px);
+        transform: translateX(-100%);
+        transition: transform 1s linear;
+      }
+      #loading.failed .road {
+        display: none;
       }
       #view {
         display: block;
@@ -55,6 +103,14 @@
         height: 100vh;
         pointer-events: none;
       }
+      /* The roof lining and the central mirror, along the top of the screen while driving. */
+      #mirror {
+        display: block;
+        position: fixed;
+        left: 0;
+        top: 0;
+        pointer-events: none;
+      }
       /* The radio speaking: a speech balloon over the radio on the dash. */
       #balloon {
         position: fixed;
@@ -69,7 +125,9 @@
         line-height: 1.45;
         white-space: pre-wrap;
         pointer-events: none;
-        transform: translateX(-70%);
+        /* How far along it the tail is: drawHud sets it, with the balloon beside whoever drives. */
+        --tail: 70%;
+        transform: translateX(calc(-1 * var(--tail)));
         box-shadow: 3px 3px 0 rgb(0 0 0 / 35%);
       }
       #balloon:empty {
@@ -79,7 +137,7 @@
         content: '';
         position: absolute;
         bottom: -12px;
-        left: 70%;
+        left: var(--tail);
         border: 10px solid transparent;
         border-top-color: #1a1814;
         border-bottom: 0;
@@ -351,19 +409,39 @@
     </style>
   </head>
   <body>
+    <div id="loading" role="status">
+      <img src="./logo.webp" width="1400" height="466" alt="3 Vias" />
+      <div class="road"><i></i></div>
+      <p>Carregando o jogo...</p>
+    </div>
+    <script>
+      // The game did not start (a file missing, no 3D in this browser): say so, instead of loading for ever.
+      addEventListener(
+        'error',
+        (event) => {
+          const loading = document.querySelector('#loading:not(.done)');
+          if (!loading || !(event instanceof ErrorEvent || event.target.tagName === 'SCRIPT')) return;
+          loading.classList.add('failed');
+          loading.querySelector('p').textContent = 'O jogo não carregou. Aperte F5 para tentar de novo.';
+        },
+        true,
+      );
+    </script>
     <canvas id="view"></canvas>
     <canvas id="glass"></canvas>
+    <canvas id="mirror"></canvas>
     <div id="hud"></div>
     <div id="balloon"></div>
     <div id="keys"></div>
     <div id="build"></div>
     <canvas id="dash"></canvas>
     <div id="radiomenu">
-      <button data-call="answer" style="display: none">Atender chamado</button>
-      <button data-call="ambulance">Ambulância</button>
-      <button data-call="tow">Guincho</button>
-      <button data-call="closure">Interditar a pista</button>
-      <button data-call="blitz">Montar blitz</button>
+      <button data-call="ambulance">1 Ambulância</button>
+      <button data-call="tow">2 Guincho</button>
+      <button data-call="answer" style="display: none">3 Atender chamado</button>
+      <button data-call="pass" style="display: none">4 Passar chamado</button>
+      <button data-call="blitz">5 Montar blitz</button>
+      <button data-call="closure">6 Interditar a pista</button>
       <button data-call="close">Fechar</button>
     </div>
     <div id="board"></div>

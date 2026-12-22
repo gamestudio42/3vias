@@ -38,6 +38,8 @@ export class Walker {
   target: { x: number; z: number } | null = null;
   /** Hit by a vehicle: the figure became a piece of debris. */
   down = false;
+  /** Moved by the works (game/works.ts), not by the street's people. */
+  scripted = false;
   /** Runs to its target (a medic) instead of walking. */
   hurry = false;
   private phase = 0;

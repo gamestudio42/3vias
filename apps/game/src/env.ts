@@ -24,11 +24,8 @@ export const BASE_URL: string = import.meta.env?.BASE_URL ?? '/';
  */
 export const DEV_TOOLS: boolean = import.meta.env?.DEV ?? false;
 
-/**
- * The campaign is still being tested (owner, 21/12): the first public alpha ships free play
- * only, with the campaign shown as coming. Open in development only.
- */
-export const CAMPAIGN_OPEN: boolean = DEV_TOOLS;
+/** The campaign ships with alpha 0.2 (owner, 22/12); 0.1.0 had free play only. */
+export const CAMPAIGN_OPEN: boolean = true;
 
 /** Must match the root package.json's "version". */
-export const VERSION = '0.1.0-alpha';
+export const VERSION = '0.2.0-alpha';

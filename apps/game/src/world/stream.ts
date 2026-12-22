@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { Crops, type CropBlock } from './crops';
 import { passingZones, type Passing } from './markings';
 import type { Range } from './ribbon';
 import { GROUND, buildGround, buildPiece, services, takenAt, type Collider } from './road';
@@ -27,6 +28,8 @@ export class RoadStream {
   pumps: Collider[] = [];
   /** Every sign of the region, standing or not. */
   readonly signs: readonly Sign[];
+  /** The crops near the player, and the trails through them. */
+  readonly crops: Crops;
   private readonly ground = buildGround();
   private readonly pieces: Piece[] = [];
   private readonly passing: Passing;
@@ -37,6 +40,7 @@ export class RoadStream {
     private readonly track: Track,
   ) {
     scene.add(this.ground);
+    this.crops = new Crops(scene);
     this.passing = passingZones(track);
     this.signs = planSigns(track, takenAt(track), services(track));
     for (const { first, last } of track.strands) {
@@ -75,6 +79,17 @@ export class RoadStream {
       }
     }
     if (next) this.build(next);
+    if (everything) this.crops.look(x, z);
+  }
+
+  /** Builds again what stands near a spot (the post's look changed with the game mode). */
+  rebuildNear(x: number, z: number, reach: number): void {
+    for (const piece of this.pieces) {
+      if (!piece.built || Math.hypot(piece.x - x, piece.z - z) > reach) continue;
+      this.drop(piece);
+      this.build(piece);
+    }
+    this.crops.look(x, z);
   }
 
   private build(piece: Piece): void {
@@ -96,6 +111,7 @@ export class RoadStream {
     this.pumps.push(...colliders.filter((collider) => collider.ignites));
     group.traverse((part) => {
       const mesh = part as THREE.Mesh;
+      if (mesh.userData.crops) this.crops.add(mesh as THREE.InstancedMesh, mesh.userData.crops as CropBlock[]);
       if (!mesh.isMesh || !mesh.userData.roof) return;
       (mesh.material as THREE.Material).transparent = true;
       this.roofs.add(mesh);
@@ -115,6 +131,7 @@ export class RoadStream {
     built.group.removeFromParent();
     built.group.traverse((part) => {
       const mesh = part as THREE.Mesh;
+      if (part.userData.crops) this.crops.remove(part.userData.crops as CropBlock[]);
       if (part instanceof THREE.InstancedMesh) part.dispose();
       this.roofs.delete(mesh);
       if (mesh.isMesh && !mesh.geometry.userData.shared) mesh.geometry.dispose();
