@@ -53,12 +53,12 @@ const css = `
 #kit .said{grid-column:1/-1;min-height:16px;font-size:12px;color:#f2c230}
 #kit .hint{grid-column:1/-1;font-size:11px;color:#a9b09c}
 @keyframes kit-hit{0%{transform:scale(1);background:#7d8a52}35%{transform:scale(1.03)}100%{transform:scale(1)}}
-#growth{position:fixed;left:16px;top:42%;z-index:8;width:210px;padding:8px 10px;background:rgba(28,32,24,.88);border-left:4px solid #f2c230;font:12px 'Courier New',monospace;color:#ece6d8;opacity:0;transform:translateX(-30px);transition:opacity .25s,transform .35s cubic-bezier(.2,.9,.3,1.3);pointer-events:none}
+#growth{position:fixed;left:16px;bottom:236px;z-index:8;width:210px;padding:8px 10px;background:rgba(28,32,24,.88);border-left:4px solid #f2c230;font:12px 'Courier New',monospace;color:#ece6d8;opacity:0;transform:translateX(-30px);transition:opacity .25s,transform .35s cubic-bezier(.2,.9,.3,1.3);pointer-events:none}
 #growth.on{opacity:1;transform:none}
 #growth.up{animation:kit-up .7s ease-out}
 @keyframes kit-up{0%{background:#f2c230}100%{background:rgba(28,32,24,.88)}}
 #handset{position:fixed;right:28px;bottom:-340px;z-index:9;width:172px;background:#17191a;border:3px solid #0a0b0b;border-radius:10px 10px 6px 6px;padding:12px;font:12px 'Courier New',monospace;color:#cfe8b0;transition:bottom .3s cubic-bezier(.2,.9,.3,1.15);box-shadow:0 8px 26px #000a}
-#handset.on{bottom:22px}
+#handset.on{bottom:calc(22px + var(--foot,0px))}
 #handset.old{background:#4a4c40;border-color:#2c2e26}
 #handset:before{content:'';position:absolute;left:18px;top:-74px;width:9px;height:74px;background:#0a0b0b;border-radius:5px 5px 0 0}
 #handset .screen{background:#26331f;padding:6px;margin-bottom:8px;min-height:44px}

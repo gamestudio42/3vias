@@ -2,17 +2,18 @@ import * as THREE from 'three';
 import { isLoading, loadDone, loadStep, picturesIn } from './ui/loading';
 import { RoadAudio, type Heard } from './game/audio';
 import { Score, type Mood, type Scene } from './game/music';
-import { TopDownCamera } from './game/camera';
+import { TopDownCamera, type FootSpace } from './game/camera';
 import { buildCar, crushCabin, dent, EMBLEM, mountOfficer, nearestWheel, SIGNATURE, type CarModel, type Part, type VehicleKind } from './game/car';
 import { COW_MASS, COW_RADIUS, Cow } from './game/cattle';
 import { collideBody, collideCollider, collidePiece, collideVehicles, type Impact } from './game/collision';
 import { Debris, type Piece } from './game/debris';
+import { Crew, fate, type Passenger, type Sitter } from './game/crew';
 import { Lamps, type Signals } from './game/lamps';
 import { HOURS_PER_SECOND, Sky } from './game/sky';
 import { lightMarkers } from './world/markings';
 import { hunchOf, ISSUES, judge, makePapers, required, showPapers, TODAY, type Papers } from './game/blitz';
 import { ShiftReport } from './ui/report';
-import { Talk, type Speaker } from './ui/talk';
+import { secondsFor, Talk, type Speaker } from './ui/talk';
 import { daySheet, OrdersPanel, type Sheet as OrderSheet } from './ui/orders';
 import { Act1, CAPTAIN, DAYS, GOOD_NAME, type Act1Save, type Facts, type Goal, type Order, type Turn as ActTurn } from './game/act1';
 import { Act2, STEPS, type Act2Save, type PostFacts } from './game/act2';
@@ -26,28 +27,36 @@ import { buildFigure, Effects, FIGURE_SCALE, UNIFORM } from './game/effects';
 import { measure, pullAway, type Figures } from './game/bench';
 import { LAUNCH, BEETLE, BUS, CAR, DUALLY, MOTO, NOTCH, PATROL_UTILITY, POLICE_MOTO, SEDAN, SUV, TRUCK, VAN, Vehicle, WAGON, WRECKER, type VehicleSpec } from './game/vehicle';
 import { Walker } from './game/walker';
-import { callSign, crew, type Officer } from './game/officers';
+import { cafezinho, confess, owed, passOn, pocket as pocketCash, review, standing, sway, TRUSTED, WEIGHT } from './game/conduct';
+import { callSign, CLEAN, crew, recruit, type Officer } from './game/officers';
 import { firstKit, firstSkills, firstStore, GUNS_PER_RACK, HANDSET, knack, LONG_GUNS, noSkills, onShelf, PRICE, signal, SKILLS, train, wearKit, type Handset, type Kit, type LongGun, type Skill, type Skills, type Store, type StoreItem } from './game/kit';
 import { route, type Route } from './game/route';
 import { CarPicker } from './ui/carPicker';
+import { LEVELS, loadChoice, RIVALS, storeChoice, type RachaChoice } from './ui/rachaChoice';
 import { GameMenu, loadOptions, type MenuOptions } from './ui/menu';
+import { RadioLog } from './ui/radioLog';
 import { RouteBoard, type RouteSign } from './ui/routeBoard';
 import { INTERNAL_HEIGHT, ps1Material, setSnapResolution, onLand, setLand, setLandBase, useLand } from './render/ps1';
 import type { RoadKind } from './world/layout';
 import { RAMP_HALF } from './world/ramps';
 import { arms, keepOut, turnInto, turnOut, turnBack, turnRound, type Turn } from './game/turns';
-import { POLICE_POST, posts, ROADS, SECOND_POST, toMap } from './world/region';
+import { POLICE_POST, posts, ROADS, SECOND_POST, toMap, TOWNS, toWorld } from './world/region';
 import { Terminal, type Screen } from './ui/terminal';
 import { Fichario, type Sheet } from './ui/folder';
 import { Growth, HandsetPanel, KitScreen, type KitRow } from './ui/kit';
 import { buildSede, CABINET, SEDE, type Inside, type Solid } from './world/sede';
 import { mapCanvas } from './ui/regionMap';
-import { pads, planDitches, policeAt, postHouse, postLook, type Collider } from './world/road';
+import { pads, phones, planDitches, policeAt, postHouse, postLook, type Collider } from './world/road';
 import type { Door } from './world/door';
-import { Base, DOOR_COST, ITEMS, ORDER, POST_LAYOUT, ROOMS, ZONES, type ItemKind, type PostSave, type RoomKind } from './game/base';
+import { Base, DOOR_COST, ITEMS, ORDER, POST_LAYOUT, ROOMS, WALL, ZONES, type ItemKind, type PostSave, type RoomKind } from './game/base';
 import { SEDE_COST, SEDE_SITE, Works, type WorksSave } from './game/works';
 import { Catalog } from './ui/catalog';
 import { ARMS, gunModel, WEAPONS, type WeaponKind } from './game/weapons';
+import { FootHud } from './ui/footHud';
+import { Gunfight, wound, type Fighter, type Side } from './game/gunfight';
+import { Heist, type HeistKind, type Shape } from './game/heist';
+import { Getaway } from './game/getaway';
+import { Helicopter } from './game/helicopter';
 import { kilometre, type Sign } from './world/signs';
 import { BUCKET, RoadStream } from './world/stream';
 import { ROUND, SURFACE_GRIP, Track, type Meet } from './world/track';
@@ -164,13 +173,14 @@ function markMap(): void {
   g.setTransform(1, 0, 0, 1, 0, 0);
   g.clearRect(0, 0, mapMarks.width, mapMarks.height);
   markPatrols(g);
+  markJobs(g);
   if (call) {
     // The call: a red cross for an accident, an amber triangle for a breakdown; ringed once accepted.
     const [cx, cy] = toMap(call.x, call.z);
     g.setTransform(mapScale, 0, 0, mapScale, cx * mapScale, cy * mapScale);
     g.lineWidth = 2;
     g.strokeStyle = '#ffffff';
-    g.fillStyle = call.kind === 'acidente' ? '#c2261d' : '#e0a020';
+    g.fillStyle = call.kind === 'pane' ? '#e0a020' : '#c2261d';
     g.beginPath();
     if (call.kind === 'acidente') {
       for (const [w, h] of [[14, 5], [5, 14]] as const) g.rect(-w / 2, -h / 2, w, h);
@@ -439,7 +449,7 @@ function kitRows(n: number): KitRow[] {
       shelf: guns.map((gun) => `${WEAPONS[gun].name.split(' ')[0]} ${shelf(gun)}/${base.items(RACK[gun]) * GUNS_PER_RACK}`).join(' · ') || 'sem armário',
       fixed: !atCounter(),
     },
-    { slot: 'COLETE', value: kit.vest ? 'colete à prova de balas' : 'sem colete', detail: 'para quando houver tiroteio', shelf: left('vest'), buy: buy('colete', PRICE.vest), fixed: !here },
+    { slot: 'COLETE', value: kit.vest ? 'colete à prova de balas' : 'sem colete', detail: 'segura tiro no corpo; braço e perna, não', shelf: left('vest'), buy: buy('colete', PRICE.vest), fixed: !here },
     {
       slot: 'RÁDIO',
       value: kit.radio ? HANDSET[kit.radio].name : 'sem HT',
@@ -549,6 +559,90 @@ function drawFitting(canvas: HTMLCanvasElement, n: number, angle: number): void 
   g.putImageData(image, 0, 0);
 }
 
+// --- on foot, what he has on him along the bottom of the screen (ui/footHud.ts)
+
+const footHud = new FootHud((room, camera, w, h) => {
+  const target = new THREE.WebGLRenderTarget(w, h, { colorSpace: THREE.SRGBColorSpace });
+  const pixels = new Uint8Array(w * h * 4);
+  const before = renderer.getRenderTarget();
+  const colour = renderer.getClearColor(new THREE.Color()).clone();
+  const alpha = renderer.getClearAlpha();
+  renderer.setRenderTarget(target);
+  renderer.setClearColor('#000000', 0);
+  setSnapResolution(w * 8, h * 8);
+  useLand(false);
+  renderer.render(room, camera);
+  useLand(true);
+  renderer.readRenderTargetPixels(target, 0, 0, w, h, pixels);
+  renderer.setRenderTarget(before);
+  renderer.setClearColor(colour, alpha);
+  const size = renderer.getSize(new THREE.Vector2());
+  setSnapResolution(size.x, size.y);
+  target.dispose();
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const g = canvas.getContext('2d')!;
+  const image = g.createImageData(w, h);
+  for (let row = 0; row < h; row += 1) image.data.set(pixels.subarray((h - 1 - row) * w * 4, (h - row) * w * 4), row * w * 4);
+  g.putImageData(image, 0, 0);
+  return canvas.toDataURL();
+});
+
+/** In his pockets: filled again at the start of each shift. */
+const POCKET = { smokes: 10, gum: 5 } as const;
+const pocket: { smokes: number; gum: number } = { ...POCKET };
+let pocketShift = '';
+/** Seconds the cigarette still steadies his hands, and until he may take another thing. */
+let calm = 0;
+let pocketWait = 0;
+/** 7: a cigarette steadies the hands for a minute. 8: gum wakes him up a little. */
+function fromPocket(what: keyof typeof POCKET): void {
+  if (!onFoot || onFoot.down || riding || pocketWait > 0) return;
+  if (pocket[what] <= 0) return note(what === 'smokes' ? 'O maço acabou. Outro só no próximo turno.' : 'Acabou o chiclete. Outro só no próximo turno.');
+  if (what === 'smokes' && gunfight.hot) return note('No meio do tiroteio não dá para acender.');
+  pocket[what] -= 1;
+  pocketWait = 4;
+  if (what === 'smokes') {
+    calm = 60;
+    me.morale = Math.min(1, me.morale + 0.05);
+    effects.puff('smoke', onFoot.x + Math.sin(onFoot.heading) * 0.4, onFoot.height + 1.8, onFoot.z + Math.cos(onFoot.heading) * 0.4, 0, 0, 0.3);
+    note('Um cigarro. A mão fica mais firme por um minuto.');
+  } else {
+    me.fatigue = Math.max(0, me.fatigue - 0.05);
+    note('Um chiclete de hortelã. Espanta o sono um pouco.');
+  }
+}
+
+function drawFootHud(): void {
+  const on = !!onFoot && !onFoot.down && !riding && !base.building && !watching() && !radioMenu.classList.contains('open');
+  footHud.draw(
+    !on
+      ? null
+      : {
+          health: 1 - me.hurt,
+          rest: 1 - me.fatigue,
+          morale: me.morale,
+          armed,
+          long: me.kit.long,
+          loaded,
+          reload: reloading > 0 && armed ? 1 - reloading / WEAPONS[armed].reload : null,
+          vest: me.kit.vest,
+          radio: me.kit.radio && { name: HANDSET[me.kit.radio].name, signal: handsetSignal() },
+          atWindow: radioReach(),
+          calling: call?.phase === 'offered' && radioOpen(),
+          torch: !me.kit.torch ? 'none' : torchOn ? 'on' : 'off',
+          smokes: pocket.smokes,
+          gum: pocket.gum,
+        },
+  );
+  document.body.style.setProperty('--foot', `${footHud.height}px`);
+}
+/** What the dash or the officer's belt takes from the bottom of the screen, px. */
+function floorHeight(): number {
+  return Math.max(dashCanvas.clientHeight, footHud.height);
+}
+
 const kitScreen = new KitScreen({
   crew: () => crewNow().map((officer) => ({ name: `${officer.rank} ${officer.name}`, unit: officer.unit, photo: portrait(`${officer.rank} ${officer.name}`, UNIFORM), skills: officer.skills, gained: officer.gained })),
   rows: kitRows,
@@ -595,6 +689,8 @@ function onAir(ask: () => void): void {
 function toggleRadio(): void {
   if (radioReach()) {
     handset.close();
+    // On foot the dash comes up only with its radio.
+    dashCanvas.style.display = 'block';
     return dash.toggleRadio(true, call?.phase === 'offered');
   }
   if (!onFoot || onFoot.down || riding) return;
@@ -613,7 +709,16 @@ function toggleTorch(): void {
 
 /** Each frame: what the officer wears shows on them, the handset's needle, the skills in use. */
 function kitTick(dt: number): void {
+  // Out of the line of fire a wound is seen to, little by little.
+  if (me.hurt > 0 && me.hurt < 1 && gunfight.quiet > 10) me.hurt = Math.max(0, me.hurt - dt / 150);
   growth.update(dt);
+  calm = Math.max(0, calm - dt);
+  pocketWait = Math.max(0, pocketWait - dt);
+  const shift = `${campaignDay} ${nightShift}`;
+  if (shift !== pocketShift) {
+    pocketShift = shift;
+    Object.assign(pocket, POCKET);
+  }
   if (!onFoot || onFoot.down || !me.kit.radio) handset.close();
   else handset.update(dt, HANDSET[me.kit.radio].name, me.kit.radio === 'velho', handsetSignal());
   if (onFoot) return wearKit(onFoot.figure, me.kit, armed);
@@ -664,6 +769,9 @@ interface ShotHit {
   /** Where on the vehicle, in its own frame: across (+ left) and along (+ ahead). */
   local?: { x: number; z: number };
   person?: Walker;
+  /** The part of the vehicle it lands on, and how high over the ground (a shot with a `ShotLine`). */
+  part?: THREE.Object3D;
+  height?: number;
   cow?: Cow;
   pump?: Collider;
   target?: boolean;
@@ -672,29 +780,101 @@ interface ShotHit {
   /** Cones on the line: knocked flying, the shot goes on. */
   cones?: Piece[];
 }
-function castShot(from: { x: number; z: number }, dx: number, dz: number, range: number): ShotHit {
+/** Who else is shooting (game/gunfight.ts), and the vehicle it shoots out of. */
+interface Shooter {
+  side: Side;
+  inside?: Vehicle;
+}
+/**
+ * A shot of the player's goes up and down too (owner, 22/12: the foot of a wall, over it, a tyre).
+ * Heights here are as seen: from the ground he stands on, with the lie of the land in them.
+ */
+interface ShotLine {
+  y: number;
+  /** Metres up for each one along. */
+  slope: number;
+  /** Past the car he stands behind, if he is not down behind it. */
+  over: boolean;
+}
+/** How high a spot shows, `height` over its ground. */
+function seenHeight(x: number, z: number, height = 0): number {
+  return land.height(x, z) + height - land.height(onFoot!.x, onFoot!.z) - onFoot!.height;
+}
+function groundSeen(x: number, z: number): number {
+  return seenHeight(x, z, track.onRamp.near(x, z, RAMP_HALF + 0.6, onFoot!.height)?.height ?? 0);
+}
+/** The top of a pillar, a trunk or a post, over its own ground. */
+const postTops = new WeakMap<Collider, number>();
+function topOf(one: Collider): number {
+  let top = postTops.get(one);
+  if (top === undefined) {
+    const { geometry } = one.mesh;
+    if (!geometry.boundingBox) geometry.computeBoundingBox();
+    const place = new THREE.Matrix4();
+    one.mesh.getMatrixAt(one.instance, place);
+    top = geometry.boundingBox!.clone().applyMatrix4(place).max.y;
+    postTops.set(one, top);
+  }
+  return top;
+}
+const carRay = new THREE.Raycaster();
+/** What of a vehicle the line meets: its real shape, so the shot goes over the hood or into the tyre. */
+function carPart(v: Vehicle, from: { x: number; z: number }, dx: number, dz: number, line: ShotLine): THREE.Intersection | null {
+  carRay.ray.origin.set(from.x, line.y - seenHeight(v.x, v.z), from.z);
+  carRay.ray.direction.set(dx, line.slope, dz).normalize();
+  v.model.root.updateMatrixWorld(true);
+  for (const met of carRay.intersectObject(v.model.root, true)) {
+    const mesh = met.object as THREE.Mesh;
+    if (!mesh.isMesh || met.point.y < 0.05) continue;
+    // Not the beams of its lamps.
+    const material = Array.isArray(mesh.material) ? mesh.material[0]! : mesh.material;
+    if (material.blending === THREE.AdditiveBlending || (material.transparent && material.opacity < 0.3)) continue;
+    let shown = true;
+    for (let up: THREE.Object3D | null = mesh; up && up !== v.model.root; up = up.parent) shown &&= up.visible;
+    if (shown) return met;
+  }
+  return null;
+}
+
+/** Low enough to shoot over, standing right behind it. */
+const OVER = 2.05;
+/** `by`: somebody other than the player. `real`: a shot, not the sights' question of what is there. */
+function castShot(from: { x: number; z: number }, dx: number, dz: number, range: number, by: Shooter | null = null, real = false, line: ShotLine | null = null): ShotHit {
+  const fighting = gunfight.active;
   const hit: ShotHit = { reach: range };
   const across = (x: number, z: number): { along: number; off: number } => ({
     along: (x - from.x) * dx + (z - from.z) * dz,
     off: Math.abs((x - from.x) * dz - (z - from.z) * dx),
   });
   const take = (along: number, radius: number, off: number): boolean => along > 0.3 && along < hit.reach && off < radius;
+  /** With a line: it passes no higher than `top` over the ground there. */
+  const under = (one: { x: number; z: number; height?: number }, along: number, top: number): boolean => !line || line.y + line.slope * along < seenHeight(one.x, one.z, one.height ?? 0) + top;
   for (const spot of base.targets) {
     const { along, off } = across(spot.x, spot.z);
-    if (take(along, 0.35, off)) Object.assign(hit, { reach: along, target: true });
+    if (take(along, 0.35, off) && under(spot, along, 1.95)) Object.assign(hit, { reach: along, target: true });
   }
   for (const person of walkers) {
     if (person.down) continue;
+    // In a gunfight nobody hits their own side, and the others hit only whom they fight.
+    const side = gunfight.of(person)?.side;
+    if (by ? !side || side === by.side : side === 'police') continue;
     const { along, off } = across(person.x, person.z);
-    if (take(along, 0.32, off)) {
+    if (take(along, 0.32, off) && under(person, along, person.crouch ? 1.35 : 1.85)) {
       for (const key of ['target', 'vehicle', 'cow', 'pump'] as const) delete hit[key];
       Object.assign(hit, { reach: along, person });
+    }
+  }
+  if (by?.side === 'bandit' && onFoot && !onFoot.down) {
+    const { along, off } = across(onFoot.x, onFoot.z);
+    if (take(along, onFoot.crouch ? 0.24 : 0.32, off)) {
+      delete hit.target;
+      Object.assign(hit, { reach: along, person: onFoot });
     }
   }
   for (const cow of cows) {
     if (cow.down) continue;
     const { along, off } = across(cow.x, cow.z);
-    if (take(along, COW_RADIUS, off)) {
+    if (take(along, COW_RADIUS, off) && under(cow, along, 1.6)) {
       for (const key of ['target', 'vehicle', 'person', 'pump'] as const) delete hit[key];
       Object.assign(hit, { reach: along, cow });
     }
@@ -702,14 +882,14 @@ function castShot(from: { x: number; z: number }, dx: number, dz: number, range:
   for (const pump of stream.pumps) {
     if (!pump.alive) continue;
     const { along, off } = across(pump.x, pump.z);
-    if (take(along, 0.7, off)) {
+    if (take(along, 0.7, off) && under(pump, along, 1.9)) {
       for (const key of ['target', 'vehicle', 'person', 'cow'] as const) delete hit[key];
       Object.assign(hit, { reach: along, pump });
     }
   }
   // Vehicles as boxes, in each one's own frame.
   for (const v of allVehicles()) {
-    if (v === player && playerAboard) continue;
+    if ((v === player && playerAboard && !onFoot && !by) || v === by?.inside) continue;
     const [s, c] = [Math.sin(v.heading), Math.cos(v.heading)];
     const ox = (from.x - v.x) * c - (from.z - v.z) * s;
     const oz = (from.x - v.x) * s + (from.z - v.z) * c;
@@ -729,7 +909,22 @@ function castShot(from: { x: number; z: number }, dx: number, dz: number, range:
       enter = Math.max(enter, Math.min(t1, t2));
       leave = Math.min(leave, Math.max(t1, t2));
     }
-    if (miss || enter > leave || enter < 0.3 || enter >= hit.reach) continue;
+    if (miss || enter > leave || enter >= hit.reach) continue;
+    if (line) {
+      if (line.over && enter < 1.9 && v.model.roof < OVER && !onFoot?.crouch) continue;
+      const met = carPart(v, from, dx, dz, line);
+      const reach = met ? (met.point.x - from.x) * dx + (met.point.z - from.z) * dz : Infinity;
+      if (!met || reach >= hit.reach) continue;
+      for (const key of ['target', 'person', 'cow', 'pump'] as const) delete hit[key];
+      Object.assign(hit, { reach, vehicle: v, part: met.object, local: { x: ox + ux * reach, z: oz + uz * reach } });
+      continue;
+    }
+    if (enter < 0.3) continue;
+    if (fighting && v.model.roof < OVER) {
+      // Over the hood of the car he stands behind; and now and then over the one the other hides behind.
+      if (enter < 1.9 && (by || !onFoot?.crouch)) continue;
+      if (real && hit.person && !hit.person.crouch && hit.reach - leave < 2.2 && Math.random() < (by?.side === 'bandit' ? 0.4 : 0.7)) continue;
+    }
     for (const key of ['target', 'person', 'cow', 'pump'] as const) delete hit[key];
     Object.assign(hit, { reach: enter, vehicle: v, local: { x: ox + ux * enter, z: oz + uz * enter } });
   }
@@ -738,21 +933,44 @@ function castShot(from: { x: number; z: number }, dx: number, dz: number, range:
     // Not the pumps (they burn, above) nor the guard-rail, which a shot goes over or through.
     if (!collider.alive || collider.mass !== Infinity || collider.radius < 0.25 || collider.ignites || collider.strength) continue;
     const { along, off } = across(collider.x, collider.z);
-    if (take(along, collider.radius, off)) {
+    if (take(along, collider.radius, off) && under(collider, along, topOf(collider))) {
       for (const key of ['target', 'vehicle', 'person', 'cow', 'pump'] as const) delete hit[key];
       Object.assign(hit, { reach: along, solid: true });
     }
   }
   // The post's own walls.
+  const stop = (reach: number, solid: boolean): void => {
+    for (const key of ['target', 'vehicle', 'part', 'person', 'cow', 'pump', 'solid'] as const) delete hit[key];
+    Object.assign(hit, { reach }, solid ? { solid } : {});
+  };
   const wall = base.wallAlong(from, dx, dz, hit.reach);
-  if (wall !== null && wall < hit.reach) {
-    for (const key of ['target', 'vehicle', 'person', 'cow', 'pump'] as const) delete hit[key];
-    Object.assign(hit, { reach: wall, solid: true });
+  if (wall !== null && wall < hit.reach && under({ x: from.x + dx * wall, z: from.z + dz * wall }, wall, WALL)) stop(wall, true);
+  if (line) {
+    // The ground, and the headquarters from outside.
+    const into = (along: number): 'ground' | 'house' | null => {
+      const [x, z, y] = [from.x + dx * along, from.z + dz * along, line.y + line.slope * along];
+      if (y < groundSeen(x, z)) return 'ground';
+      return !inside && inSede(x, z) && y < seenHeight(x, z) + 3.8 ? 'house' : null;
+    };
+    for (let last = 0, along = 0.3; last < hit.reach; last = along, along += Math.max(0.3, along * 0.05)) {
+      const end = Math.min(along, hit.reach);
+      if (!into(end)) continue;
+      let [clear, met] = [last, end];
+      for (let n = 0; n < 7; n += 1) {
+        const middle = (clear + met) / 2;
+        if (into(middle)) met = middle;
+        else clear = middle;
+      }
+      if (met < hit.reach - 0.02) stop(met, into(met) === 'house');
+      break;
+    }
+    const [x, z] = [from.x + dx * hit.reach, from.z + dz * hit.reach];
+    hit.height = line.y + line.slope * hit.reach - seenHeight(x, z);
   }
   // Cones up to where the shot stops.
   const cones = [...liveCones()].filter((cone) => {
     const { along, off } = across(cone.mesh.position.x, cone.mesh.position.z);
-    return along > 0.3 && along < hit.reach && off < 0.3;
+    return along > 0.3 && along < hit.reach && off < 0.3 && under({ x: cone.mesh.position.x, z: cone.mesh.position.z }, along, 0.8);
   });
   if (cones.length) hit.cones = cones;
   return hit;
@@ -763,6 +981,7 @@ function spreadNow(): number {
   if (!onFoot || !armed) return 0;
   let spread = WEAPONS[armed].spread * (onFoot.aiming ? 0.35 : 1.6) * knack(me.skills.pontaria, -0.07);
   if (onFoot.crouch) spread *= 0.7;
+  if (calm > 0) spread *= 0.85;
   // Worn out, the hands shake.
   if (me.fatigue > 0.75) spread *= 1.6 - me.skills.calma * 0.04;
   if (onFoot.speed > 0.5) spread *= 1.5;
@@ -772,11 +991,11 @@ function spreadNow(): number {
 }
 
 /** Who is hit, or shot at, does something about it. */
-function shotAt(v: Vehicle, local: { x: number; z: number }, at: { x: number; z: number }): void {
-  effects.puff('spark', at.x, 0.8, at.z);
+function shotAt(v: Vehicle, local: { x: number; z: number }, at: { x: number; z: number }, aimed: ShotHit | null = null): void {
+  effects.puff('spark', at.x, aimed?.height ?? 0.8, at.z);
   audio?.crash(heard(), at.x, at.z, 1.1);
   // A tyre: the hit lands by a wheel, low on the side.
-  const wheel = v.model.wheels.findIndex((w) => !!w && Math.hypot(w.position.x - local.x, w.position.z - local.z) < 0.6);
+  const wheel = aimed ? wheelHit(v, aimed.part) : v.model.wheels.findIndex((w) => !!w && Math.hypot(w.position.x - local.x, w.position.z - local.z) < 0.6);
   if (wheel >= 0 && !v.flat[wheel]) {
     v.flat[wheel] = true;
     const w = v.model.wheels[wheel]!;
@@ -786,10 +1005,13 @@ function shotAt(v: Vehicle, local: { x: number; z: number }, at: { x: number; z:
     effects.puff('dust', at.x, 0.4, at.z, 0, 0, 1.2);
   } else {
     const panes = [v.model.windscreen, ...v.model.windows].filter((pane): pane is THREE.Mesh => !!pane && pane.visible);
-    if (panes.length && Math.random() < 0.35) shatter(v, panes[Math.floor(Math.random() * panes.length)]!, 8);
+    // The player's breaks the pane it lands on; the others' now and then any of them.
+    const pane = aimed && panes.find((one) => one === aimed.part);
+    if (pane) shatter(v, pane, 8);
+    else if (!aimed && panes.length && Math.random() < 0.35) shatter(v, panes[Math.floor(Math.random() * panes.length)]!, 8);
   }
   const driver = traffic.find((other) => other.vehicle === v);
-  if (!driver || !driver.aboard || driver.patrol || helping(driver) || v.wrecked) return;
+  if (!driver || !driver.aboard || driver.patrol || driver.gang || helping(driver) || v.wrecked) return;
   // Shot at: some pull over and give up, the rest floor it.
   const stopped = driver.stop && driver.stop.phase !== 'leaving' && driver.stop.phase !== 'fleeing';
   if (driver.stop?.phase === 'fleeing') return;
@@ -803,14 +1025,79 @@ function shotAt(v: Vehicle, local: { x: number; z: number }, at: { x: number; z:
   }
 }
 
+/** The wheel this part of a vehicle belongs to, or -1. */
+function wheelHit(v: Vehicle, part?: THREE.Object3D): number {
+  for (let up: THREE.Object3D | null = part ?? null; up && up !== v.model.root; up = up.parent) {
+    const wheel = v.model.wheels.findIndex((one) => one === up);
+    if (wheel >= 0) return wheel;
+  }
+  return -1;
+}
+
 const shotPumps = new Set<Collider>();
 /** Where the mouse points on the ground, on foot. */
 let cursorAim: { x: number; z: number } | null = null;
-/** The way a shot goes: from the muzzle to the mouse (the gun is in the right hand, off the body's line). */
-function aimAngle(from: { x: number; z: number }): number {
-  void from;
-  // Always straight down the barrel; the body turns so the barrel meets the mouse.
-  return onFoot ? onFoot.barrel() : 0;
+interface AimedShot {
+  hit: ShotHit;
+  /** Where it lands, its height over the ground there, and the way it goes from the muzzle. */
+  end: { x: number; y: number; z: number };
+  angle: number;
+  /** Fired over something at nothing in particular: where it passes, for the sights. */
+  over?: { x: number; y: number; z: number };
+}
+/**
+ * Where a shot fired now lands: on whatever the sights are over, unless something stands between that
+ * and the muzzle. `aside`, `above`: how far this one strays, rad.
+ */
+function aimShot(range: number, aside = 0, above = 0, real = false): AimedShot {
+  const him = onFoot!;
+  const from = him.muzzle();
+  const { origin, direction } = view.aimLine();
+  const cast = (at: THREE.Vector3, way: THREE.Vector3, reach: number, over: boolean): { hit: ShotHit; end: THREE.Vector3 } => {
+    const flat = Math.max(0.05, Math.hypot(way.x, way.z));
+    const hit = castShot(at, way.x / flat, way.z / flat, reach, null, real, { y: at.y, slope: way.y / flat, over });
+    return { hit, end: at.clone().addScaledVector(way, hit.reach / flat) };
+  };
+  // From the camera, but only from him on: what is at his back is not in the way.
+  const flat = Math.max(0.05, Math.hypot(direction.x, direction.z));
+  const [dx, dz] = [direction.x / flat, direction.z / flat];
+  const gap = (him.x - origin.x) * dx + (him.z - origin.z) * dz + 0.35;
+  const start = origin.clone().addScaledVector(direction, Math.max(0, gap) / flat);
+  let seen = cast(start, direction, range, false);
+  const muzzle = new THREE.Vector3(from.x, seenHeight(from.x, from.z, from.y), from.z);
+  if (aside || above) {
+    const far = seen.end.distanceTo(muzzle);
+    const to = seen.end.clone().add(new THREE.Vector3(-dz * aside * far, above * far, dx * aside * far));
+    seen = cast(start, to.sub(start).normalize(), range, false);
+  }
+  // Over a car or a low wall he shoots from the eye: what he sees over it, he can hit.
+  const eye = muzzle.clone();
+  if (him.aiming) eye.y = Math.max(eye.y, him.crouch ? 1.25 : 1.75);
+  const way = seen.end.clone().sub(eye);
+  const length = Math.hypot(way.x, way.z);
+  let { hit, end } = seen;
+  let passes: THREE.Vector3 | undefined;
+  if (length > 0.5) {
+    const near = cast(eye, way.normalize(), length - 0.3, true);
+    if (near.hit.reach < length - 0.32) {
+      // The camera looks down over a car or a wall on to the ground: he means over it, and up it goes.
+      const past = (near.end.x - start.x) * dx + (near.end.z - start.z) * dz + 0.4;
+      const above = start.clone().addScaledVector(direction, past / flat);
+      const over = hitName(hit) !== null || above.y < near.end.y + 0.15 ? null : cast(eye, above.clone().sub(eye).normalize(), range, true);
+      if (over && over.hit.reach > near.hit.reach + 0.5) {
+        ({ hit, end } = over);
+        if (!hitName(hit)) passes = above;
+      } else ({ hit, end } = near);
+    }
+    else if (near.hit.cones) hit.cones = near.hit.cones;
+  }
+  const lie = (at: THREE.Vector3) => ({ x: at.x, y: at.y - seenHeight(at.x, at.z), z: at.z });
+  return { hit, end: lie(end), over: passes && lie(passes), angle: Math.atan2(end.x - from.x, end.z - from.z) };
+}
+function trace(from: { x: number; y: number; z: number }, end: { x: number; y?: number; z: number }): void {
+  const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(from.x, from.y, from.z), new THREE.Vector3(end.x, end.y ?? from.y, end.z)]), tracerMaterial);
+  scene.add(line);
+  tracers.push({ line, life: 0.06 });
 }
 function fire(): void {
   if (!onFoot || !armed || gunWait > 0 || reloading > 0) return;
@@ -830,14 +1117,12 @@ function fire(): void {
   const spread = spreadNow();
   let scored = false;
   for (let pellet = 0; pellet < spec.pellets; pellet += 1) {
-    const angle = aimAngle(from) + (Math.random() + Math.random() - 1) * spread;
+    const stray = (): number => (Math.random() + Math.random() - 1) * spread;
+    const { hit, end, angle } = aimShot(spec.range, stray(), stray() * 0.7, true);
     const dx = Math.sin(angle);
     const dz = Math.cos(angle);
-    const hit = castShot(from, dx, dz, spec.range);
-    const end = { x: from.x + dx * hit.reach, z: from.z + dz * hit.reach };
-    const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(from.x, from.y, from.z), new THREE.Vector3(end.x, from.y, end.z)]), tracerMaterial);
-    scene.add(line);
-    tracers.push({ line, life: 0.06 });
+    if (pellet === 0) gunfight.passed(from, angle, Math.hypot(end.x - from.x, end.z - from.z), 'police');
+    trace(from, end);
     if (hit.target) scored = true;
     if (hit.vehicle && traffic.some((driver) => driver.vehicle === hit.vehicle && driver.stop?.phase === 'fleeing')) practise(me, 'pontaria', 0.06 / spec.pellets);
     for (const cone of hit.cones ?? []) {
@@ -845,9 +1130,14 @@ function fire(): void {
       debris.push(cone, dx * 14 + (Math.random() - 0.5) * 4, dz * 14 + (Math.random() - 0.5) * 4);
       effects.puff('dust', cone.mesh.position.x, 0.4, cone.mesh.position.z, 0, 0, 0.5);
     }
-    if (hit.solid) chip(end.x, from.y, end.z, dx, dz);
-    if (hit.vehicle && hit.local) shotAt(hit.vehicle, hit.local, end);
-    if (hit.person && !hit.person.down) {
+    if (hit.solid) chip(end.x, end.y, end.z, dx, dz);
+    if (hit.vehicle && hit.local) shotAt(hit.vehicle, hit.local, end, hit);
+    const foe = hit.person && gunfight.of(hit.person);
+    if (foe) {
+      effects.puff('dust', end.x, end.y, end.z, 0, 0, 0.5);
+      gunfight.struck(foe, armed);
+      practise(me, 'pontaria', 0.06 / spec.pellets);
+    } else if (hit.person && !hit.person.down) {
       const person = hit.person;
       person.down = true;
       person.shadow.removeFromParent();
@@ -865,11 +1155,11 @@ function fire(): void {
       fires.push({ x: hit.pump.x, z: hit.pump.z, time: 0 });
       note('A bomba de combustível pegou fogo!');
     }
-    if (!hit.vehicle && !hit.person && !hit.cow && !hit.target) effects.puff('dust', end.x, 0.2, end.z, 0, 0, 0.8);
+    if (!hit.vehicle && !hit.person && !hit.cow && !hit.target && !hit.solid && end.y < 0.3) effects.puff('dust', end.x, 0.2, end.z, 0, 0, 0.8);
   }
   // Whoever is about on foot runs from the shots.
   for (const person of walkers) {
-    if (person.down || Math.hypot(person.x - from.x, person.z - from.z) > 40) continue;
+    if (person.down || gunfight.of(person) || prisoners.includes(person) || Math.hypot(person.x - from.x, person.z - from.z) > 40) continue;
     const away = Math.atan2(person.x - from.x, person.z - from.z);
     person.target = { x: person.x + Math.sin(away) * 18, z: person.z + Math.cos(away) * 18 };
     person.hurry = true;
@@ -887,7 +1177,7 @@ function fire(): void {
 
 /**
  * The sights (owner, 21/12, as in Foxhole): a thin line from the muzzle and a small dot where the
- * shot would land, no farther than the gun reaches. Round the dot, a small ring for how far the
+ * shot would land, high or low, no farther than the gun reaches. Round the dot, a small ring for how far the
  * shot may stray: wide at the hip and on the move, closing as the officer holds his aim still.
  * Over something the gun would hit, the dot turns red and names it.
  */
@@ -898,8 +1188,8 @@ sightLine.frustumCulled = false;
 sightLine.renderOrder = 5;
 const dotMaterial = onLand(new THREE.MeshBasicMaterial({ color: '#f4ecd0', depthTest: false }));
 const ringMaterial = onLand(new THREE.MeshBasicMaterial({ color: '#f4ecd0', transparent: true, opacity: 0.7, depthTest: false, side: THREE.DoubleSide }));
-const sightDot = new THREE.Mesh(new THREE.CircleGeometry(0.16, 10).rotateX(-Math.PI / 2), dotMaterial);
-const sightRing = new THREE.Mesh(new THREE.RingGeometry(0.92, 1, 24).rotateX(-Math.PI / 2), ringMaterial);
+const sightDot = new THREE.Mesh(new THREE.CircleGeometry(0.16, 10), dotMaterial);
+const sightRing = new THREE.Mesh(new THREE.RingGeometry(0.92, 1, 24), ringMaterial);
 sightDot.renderOrder = 6;
 sightRing.renderOrder = 5;
 const sightTag = document.createElement('div');
@@ -910,10 +1200,13 @@ function hitName(hit: ShotHit): string | null {
   if (hit.vehicle) {
     const v = hit.vehicle;
     const kind = v === player ? 'viatura' : ({ patrol: 'viatura', hatch: 'compacto', sedan: 'sedã', van: 'perua', suv: 'utilitário', dually: 'caminhonete', beetle: 'besouro', wagon: 'perua', notch: 'sedã', truck: 'caminhão', bus: 'ônibus', moto: 'moto', policeMoto: 'moto' } as const)[v.model.kind];
-    const local = hit.local;
-    const tyre = local && Math.abs(Math.abs(local.x) - v.halfWidth) < 0.45 && Math.abs(Math.abs(local.z) - v.halfLength * 0.62) < 0.6;
-    return tyre ? `pneu do ${kind}` : kind;
+    const of = /a$|perua|moto$/.test(kind) ? 'da' : 'do';
+    if (wheelHit(v, hit.part) >= 0) return `pneu ${of} ${kind}`;
+    if (hit.part && [v.model.windscreen, ...v.model.windows].includes(hit.part as THREE.Mesh)) return `vidro ${of} ${kind}`;
+    return kind;
   }
+  const fighter = hit.person && gunfight.of(hit.person);
+  if (fighter) return fighter.state === 'surrendered' ? 'bandido rendido' : 'bandido';
   if (hit.person) return hit.person.down ? 'pessoa caída' : 'pessoa';
   if (hit.cow) return 'vaca';
   if (hit.target) return 'alvo';
@@ -924,19 +1217,13 @@ function hitName(hit: ShotHit): string | null {
 }
 
 /**
- * On foot with no gun out (owner, 21/12): a faint dotted line from the officer's feet to the
- * mouse and a small chevron there, the way he will face and walk. It fades when the mouse and
- * the officer are both still. Over something to use, the end becomes a ring that names it.
+ * On foot with no gun out: a ring just ahead of the officer names what he can use there. It fades
+ * when he and the mouse are both still. The dotted line to the mouse (owner, 21/12) went with the
+ * view from above: behind him (22/12), the way he faces is the way the view does.
  */
-const guideMaterial = onLand(new THREE.LineDashedMaterial({ color: '#e8e2d0', dashSize: 0.35, gapSize: 0.3, transparent: true, opacity: 0.45, depthTest: false }));
-const guideLine = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]), guideMaterial);
-guideLine.frustumCulled = false;
-guideLine.renderOrder = 5;
-const chevronShape = new THREE.Shape([new THREE.Vector2(-0.28, -0.12), new THREE.Vector2(0, 0.2), new THREE.Vector2(0.28, -0.12), new THREE.Vector2(0.28, -0.24), new THREE.Vector2(0, 0.06), new THREE.Vector2(-0.28, -0.24)]);
 const guideTipMaterial = onLand(new THREE.MeshBasicMaterial({ color: '#e8e2d0', transparent: true, opacity: 0.6, depthTest: false, side: THREE.DoubleSide }));
-const guideChevron = new THREE.Mesh(new THREE.ShapeGeometry(chevronShape).scale(1.8, 1.8, 1).rotateX(-Math.PI / 2), guideTipMaterial);
 const guideRing = new THREE.Mesh(new THREE.RingGeometry(0.42, 0.5, 20).rotateX(-Math.PI / 2), guideTipMaterial);
-guideChevron.renderOrder = guideRing.renderOrder = 6;
+guideRing.renderOrder = 6;
 const guideTag = document.createElement('div');
 guideTag.style.cssText = 'position:fixed;pointer-events:none;font:bold 12px monospace;color:#f2efe6;background:rgba(20,22,18,0.75);padding:1px 5px;border-left:2px solid #c9a33c;display:none;z-index:5';
 document.body.appendChild(guideTag);
@@ -979,40 +1266,35 @@ function usableAt(x: number, z: number): string | null {
 function walkGuide(dt: number): void {
   const on = !!onFoot && !onFoot.down && !armed && !base.building && !!cursorAim && !papersOpen && !riding;
   if (!on || !onFoot || !cursorAim) {
-    guideLine.visible = guideChevron.visible = guideRing.visible = false;
+    guideRing.visible = false;
     guideTag.style.display = 'none';
     return;
   }
-  if (!guideLine.parent) scene.add(guideLine, guideChevron, guideRing);
+  if (!guideRing.parent) scene.add(guideRing);
   // Still mouse and still officer: after two seconds it fades away; any move brings it back.
   const moved = Math.hypot(cursorAim.x - guideLast.x, cursorAim.z - guideLast.z) > 0.05 || onFoot.speed > 0.2;
   guideLast = { x: cursorAim.x, z: cursorAim.z };
   guideIdle = moved ? 0 : guideIdle + dt;
   guideFade += ((guideIdle > 2 ? 0 : 1) - guideFade) * Math.min(1, dt * (guideIdle > 2 ? 2 : 10));
   const ground = onFoot.height + 0.06;
-  const from = new THREE.Vector3(onFoot.x, ground, onFoot.z);
   const to = new THREE.Vector3(cursorAim.x, ground, cursorAim.z);
-  const length = from.distanceTo(to);
-  const use = usableAt(cursorAim.x, cursorAim.z);
-  // The line stops at the ring or the chevron.
-  const stop = length > 0.6 ? to.clone().sub(from).multiplyScalar((length - 0.45) / length).add(from) : from.clone();
-  guideLine.geometry.setFromPoints([from, stop]);
-  guideLine.computeLineDistances();
-  guideMaterial.opacity = 0.45 * guideFade;
+  // What is a step ahead of him, or right where he stands; the view already shows which way he goes.
+  const use = usableAt(cursorAim.x, cursorAim.z) ?? usableAt(onFoot.x, onFoot.z);
   guideTipMaterial.opacity = 0.6 * guideFade;
-  guideLine.visible = guideFade > 0.02 && length > 0.6;
-  guideChevron.visible = guideLine.visible && !use;
   guideRing.visible = guideFade > 0.02 && !!use;
-  guideChevron.position.copy(to);
-  guideChevron.rotation.y = Math.atan2(to.x - from.x, to.z - from.z) + Math.PI;
   guideRing.position.copy(to);
   if (use && guideFade > 0.3) {
-    const screen = to.clone().project(view.camera);
+    const screen = lifted(to).project(view.camera);
     guideTag.textContent = use;
     guideTag.style.left = `${((screen.x + 1) / 2) * innerWidth + 14}px`;
     guideTag.style.top = `${((1 - screen.y) / 2) * innerHeight - 18}px`;
     guideTag.style.display = 'block';
   } else guideTag.style.display = 'none';
+}
+
+/** Where a point shows: the shaders raise it by the land under it, seen from low down no small thing. */
+function lifted(at: THREE.Vector3): THREE.Vector3 {
+  return at.clone().setY(at.y + (onFoot ? land.height(at.x, at.z) - land.height(onFoot.x, onFoot.z) - onFoot.height : 0));
 }
 
 function sights(dt: number): void {
@@ -1027,21 +1309,17 @@ function sights(dt: number): void {
   // Held still and aimed, the hands settle; a shot or a step unsettles them.
   steady = onFoot.aiming && onFoot.speed < 0.5 && onFoot.kick < 0.2 ? Math.min(1, steady + dt * 1.4) : Math.max(0, steady - dt * 4);
   const from = onFoot.muzzle();
-  const angle = aimAngle(from);
-  const dx = Math.sin(angle);
-  const dz = Math.cos(angle);
-  const wanted = Math.hypot(cursorAim.x - from.x, cursorAim.z - from.z);
-  const hit = castShot(from, dx, dz, wanted + 1.2);
-  const name = hitName(hit);
-  const reach = name && hit.reach < wanted + 1.2 ? hit.reach : wanted;
-  const end = new THREE.Vector3(from.x + dx * reach, from.y, from.z + dz * reach);
+  const shot = aimShot(WEAPONS[armed].range);
+  const name = hitName(shot.hit);
+  const at = shot.over ?? shot.end;
+  const end = new THREE.Vector3(at.x, at.y, at.z);
+  const reach = Math.hypot(end.x - from.x, end.z - from.z);
   const position = sightLine.geometry.getAttribute('position') as THREE.BufferAttribute;
   position.setXYZ(0, from.x, from.y, from.z);
   position.setXYZ(1, end.x, end.y, end.z);
   position.needsUpdate = true;
-  const ground = onFoot.height + 0.04;
-  sightDot.position.set(end.x, name ? end.y : ground, end.z);
-  sightRing.position.set(end.x, name ? end.y : ground, end.z);
+  sightDot.position.copy(end);
+  sightRing.position.copy(end);
   const colour = name ? '#ff3a2a' : '#f4ecd0';
   dotMaterial.color.set(colour);
   ringMaterial.color.set(colour);
@@ -1049,9 +1327,12 @@ function sights(dt: number): void {
   sightLineMaterial.opacity = onFoot.aiming ? 0.6 : 0.22;
   // The ring: how wide the shots may land at that distance.
   sightRing.scale.setScalar(Math.max(0.18, spreadNow() * reach));
-  sightDot.scale.setScalar(Math.max(1, view.reach * 0.8));
+  // The same size on the screen near and far: it is the crosshair now.
+  sightDot.scale.setScalar(Math.max(0.12, end.distanceTo(view.camera.position) * view.camera.fov * 0.0006));
+  sightDot.quaternion.copy(view.camera.quaternion);
+  sightRing.quaternion.copy(view.camera.quaternion);
   if (name && onFoot.aiming) {
-    const screen = end.clone().project(view.camera);
+    const screen = lifted(end).project(view.camera);
     sightTag.textContent = name;
     sightTag.style.left = `${((screen.x + 1) / 2) * innerWidth + 12}px`;
     sightTag.style.top = `${((1 - screen.y) / 2) * innerHeight - 18}px`;
@@ -1059,13 +1340,96 @@ function sights(dt: number): void {
   } else sightTag.style.display = 'none';
 }
 
-/** Where the camera looks on foot: towards the mark, more when aiming, so a far shot is seen. */
-function footFocus(): THREE.Vector3 {
-  const at = onFoot!.figure.position.clone().setY(0);
-  if (!armed || !cursorAim) return at;
-  const lean = onFoot!.aiming ? 0.45 : 0.2;
-  return at.set(at.x + (cursorAim.x - at.x) * lean, 0, at.z + (cursorAim.z - at.z) * lean);
+/** The view behind the officer, and the mouse that turns it: on his own feet, with nothing else on. */
+function behindOfficer(): boolean {
+  return !!onFoot && !onFoot.down && !riding && !base.building && !watching();
 }
+
+/** How far the gun he is aiming reaches, m; null when he is not. */
+function aimReach(): number | null {
+  return onFoot && armed && onFoot.aiming ? WEAPONS[armed].range : null;
+}
+
+/**
+ * Where the officer faces: with a gun out, what the sights are on, so that the barrel, off to one side
+ * of him, meets it there; without, a step ahead.
+ */
+function footAim(): { x: number; z: number } {
+  const at = onFoot!;
+  const [dx, dz] = [Math.sin(view.heading), Math.cos(view.heading)];
+  if (!armed) return { x: at.x + dx * 1.2, z: at.z + dz * 1.2 };
+  const { end } = aimShot(WEAPONS[armed].range);
+  // At his feet or right in front of him, the way the sights point is what counts.
+  if ((end.x - at.x) * dx + (end.z - at.z) * dz > 1.5) return end;
+  const { direction } = view.aimLine();
+  const flat = Math.max(0.05, Math.hypot(direction.x, direction.z));
+  return { x: at.x + (direction.x / flat) * 3, z: at.z + (direction.z / flat) * 3 };
+}
+
+/**
+ * What the view behind the officer keeps out of: vehicles, walls, trunks, the headquarters and the
+ * ground. Made for one frame, from what is near him; every spot asked is on one line out from him.
+ */
+function footSpace(at: Walker): FootSpace {
+  const here = land.height(at.x, at.z) + at.height;
+  const ground = (x: number, z: number): number => land.height(x, z) + (track.onRamp.near(x, z, RAMP_HALF + 0.6, at.height)?.height ?? 0) - here;
+  const cars = [...allVehicles()]
+    .filter((v) => Math.hypot(v.x - at.x, v.z - at.z) < 18 + v.halfLength)
+    .map((v) => ({ v, sin: Math.sin(v.heading), cos: Math.cos(v.heading), top: v.model.roof + v.height + land.height(v.x, v.z) - here + 0.25 }));
+  // Trunks and pillars; the pumps and the guard-rail are low.
+  const posts = [...stream.colliders()].filter(
+    (one) => one.alive && one.mass === Infinity && one.radius >= 0.25 && !one.ignites && !one.strength && Math.hypot(one.x - at.x, one.z - at.z) < 18 + one.radius,
+  );
+  let wall: number | null = null;
+  return {
+    ground,
+    solid(x, y, z) {
+      for (const { v, sin, cos, top } of cars) {
+        const [rx, rz] = [x - v.x, z - v.z];
+        if (y < top && Math.abs(rx * cos - rz * sin) < v.halfWidth + 0.12 && Math.abs(rx * sin + rz * cos) < v.halfLength + 0.12) return true;
+      }
+      if (posts.some((one) => Math.hypot(x - one.x, z - one.z) < one.radius + 0.15)) return true;
+      // The headquarters from outside; inside, its walls are cut to the waist and the view goes over them.
+      if (!inside && y < 3.8 && inSede(x, z, 0.3)) return true;
+      const gap = Math.hypot(x - at.x, z - at.z);
+      if (gap < 0.1) return false;
+      wall ??= base.wallAlong(at, (x - at.x) / gap, (z - at.z) / gap, 18) ?? Infinity;
+      return y < 3.2 && gap > wall - 0.2;
+    },
+  };
+}
+
+/**
+ * On foot the page holds the mouse, so turning never runs out of desk. It lets go for anything that
+ * is clicked, and Esc (which the browser takes for itself then) opens the pause menu as always.
+ */
+let freed = false;
+/** Not before this moment: the browser refuses to hold it again right after an Esc. */
+let holdAfter = 0;
+function holdMouse(): void {
+  const covered = papersOpen || shiftReport.open || menu.open || screenOpen() || handset.open || radioMenu.classList.contains('open');
+  const want = behindOfficer() && !covered;
+  view.hold = covered;
+  const held = document.pointerLockElement === canvas;
+  if (held && !want) {
+    freed = true;
+    document.exitPointerLock();
+  } else if (!held && want && document.hasFocus() && performance.now() > holdAfter) {
+    holdAfter = performance.now() + 1500;
+    // Refused (no click or key yet): the screen's edges turn the view until it is granted.
+    void Promise.resolve(canvas.requestPointerLock() as unknown).catch(() => {});
+  }
+}
+document.addEventListener('pointerlockchange', () => {
+  if (document.pointerLockElement) {
+    freed = false;
+    view.cursor.set(0, 0);
+    return;
+  }
+  holdAfter = performance.now() + (freed ? 0 : 1500);
+  if (!freed && behindOfficer() && !menu.open && !papersOpen && !shiftReport.open && !screenOpen()) menu.showPause();
+  freed = false;
+});
 
 // --- life at the post: tiredness and morale, the dormitory and the mess hall, the garage's spares
 
@@ -1111,6 +1475,8 @@ function postLife(dt: number): void {
       outFor.delete(patrol);
       continue;
     }
+    // Shot: off until the next shift, and no spare car is needed for it.
+    if (patrol.officer.hurt > 0) continue;
     const waited = (outFor.get(patrol) ?? 0) + dt;
     outFor.set(patrol, waited);
     if (waited < 45 || !base.takeSpare()) continue;
@@ -1959,7 +2325,7 @@ function fileOf(name: string, role: string, police: boolean, officer: Officer | 
     years: 1 + pick(Math.max(1, age - 22), 2),
     skills: officer?.skills ?? firstSkills(name),
     habit: HABITS[pick(HABITS.length, 5)]!,
-    warnings: (pick(9, 6) > 6 ? pick(3, 7) + 1 : 0) + (warned.get(name) ?? 0),
+    warnings: (pick(9, 6) > 6 ? pick(3, 7) + 1 : 0) + (warned.get(name) ?? 0) + (officer?.marks ?? 0),
     pay: police ? 0 : 38 + pick(30, 8),
     officer,
   };
@@ -1990,8 +2356,90 @@ function pcFiles(): void {
   });
 }
 
+/** What each puts into the post at a time, in Cr$ mil. */
+const PASS_ON = 50;
+
+/** From the player's own file: the money on the side goes to the post, or back with a confession. */
+function pcPocket(file: Dossier): void {
+  const leave = (): void => terminal.wait(() => pcFile(fileOf(file.name, file.role, true, me)), 300, false);
+  const amount = Math.min(PASS_ON, me.dirty);
+  terminal.show({
+    lines: [
+      'O SEU BOLSO   (ISTO NAO SAI IMPRESSO)',
+      '',
+      `GUARDADO ............. Cr$ ${me.dirty} MIL`,
+      `RECEBIDO ATE HOJE .... Cr$ ${me.taken} MIL`,
+      `VERBA DO POSTO ....... Cr$ ${base.budget} MIL`,
+      '',
+      'DINHEIRO SEM ORIGEM NA VERBA CHAMA A ATENCAO.',
+      '',
+      ...(amount > 0 ? [`1 PASSA Cr$ ${amount} MIL P/ A VERBA DO POSTO`] : []),
+      '2 CONTA TUDO A CORREGEDORIA E DEVOLVE',
+      '0 VOLTA',
+    ],
+    keys: {
+      '0': leave,
+      Escape: leave,
+      '2': () => terminal.wait(() => pcConfess(file), 600, false),
+      ...(amount > 0
+        ? {
+            '1': () => {
+              base.budget += passOn(me, PASS_ON);
+              saveGame();
+              terminal.wait(() => pcPocket(file), 600, false);
+            },
+          }
+        : {}),
+    },
+  });
+}
+
+function pcConfess(file: Dossier): void {
+  const missing = owed(me);
+  const leave = (): void => terminal.wait(() => pcPocket(file), 300, false);
+  const short = base.budget < missing;
+  terminal.show({
+    lines: [
+      'DECLARACAO A CORREGEDORIA',
+      '',
+      `EU, ${file.name.toUpperCase()}, RECEBI POR FORA Cr$ ${me.taken} MIL.`,
+      '',
+      `DO SEU BOLSO ......... Cr$ ${Math.min(me.dirty, me.taken)} MIL`,
+      `DA VERBA DO POSTO .... Cr$ ${missing} MIL   (TEM Cr$ ${base.budget} MIL)`,
+      '',
+      'O DINHEIRO VOLTA TODO, A FICHA FICA MARCADA E A',
+      'SUPERINTENDENCIA FICA SABENDO. NINGUEM E PRESO.',
+      '',
+      short ? 'A VERBA NAO COBRE O QUE FALTA DEVOLVER.' : '1 ASSINA E DEVOLVE TUDO',
+      '0 VOLTA',
+    ],
+    keys: {
+      '0': leave,
+      Escape: leave,
+      ...(short
+        ? {}
+        : {
+            '1': () => {
+              base.budget -= missing;
+              confess(me);
+              cases?.dealOver(me.name, campaignDay, false);
+              reputation.superintendencia = Math.max(0, reputation.superintendencia - 4);
+              reputation.equipe = Math.max(0, reputation.equipe - 2);
+              saveGame();
+              terminal.wait(() => {
+                affairsSay(['Recebemos a declaração e o dinheiro. O senhor errou, mas contou.', 'A sua ficha fica marcada. Não nos procure pelo mesmo motivo outra vez.']);
+                pcFile(fileOf(file.name, file.role, true, me));
+              }, 1500);
+            },
+          }),
+    },
+  });
+}
+
 function pcFile(file: Dossier): void {
   const officer = file.officer;
+  // Only one's own pocket is known, and only there.
+  const own = officer === me && me.taken > 0;
   const bars = (value: number): string => '■'.repeat(Math.floor(value)) + '·'.repeat(10 - Math.floor(value));
   terminal.show({
     lines: [
@@ -2001,9 +2449,8 @@ function pcFile(file: Dossier): void {
       ' │        │  ' + `VINCULO ....... ${file.police ? 'POLICIA RODOVIARIA BRASILEIRA' : 'CIVIL - FOLHA DO POSTO'}`,
       ' │  FOTO  │  ' + `IDADE ......... ${file.age} ANOS`,
       ' │  3x4   │  ' + `TEMPO DE CASA . ${file.years} ANO${file.years > 1 ? 'S' : ''}`,
-      ' │        │  ' + (file.police ? `PONTARIA ...... ${bars(file.skills.pontaria)}` : `SALARIO ....... Cr$ ${file.pay} MIL/MES`),
-      ' └────────┘  ' + (file.police ? `VOLANTE ....... ${bars(file.skills.volante)}` : ''),
-      ...(file.police ? [`               FARO .......... ${bars(file.skills.faro)}`, `               CALMA ......... ${bars(file.skills.calma)}`] : []),
+      ' │        │  ' + (file.police ? `PONTARIA ${bars(file.skills.pontaria)}  FARO . ${bars(file.skills.faro)}` : `SALARIO ....... Cr$ ${file.pay} MIL/MES`),
+      ' └────────┘  ' + (file.police ? `VOLANTE . ${bars(file.skills.volante)}  CALMA ${bars(file.skills.calma)}` : ''),
       '',
       `VICIOS ........ ${file.habit}`,
       `ADVERTENCIAS .. ${file.warnings || 'NENHUMA'}`,
@@ -2011,19 +2458,23 @@ function pcFile(file: Dossier): void {
         ? [
             `NO TURNO ...... ${officer.closed} OCORRENCIA${officer.closed === 1 ? '' : 'S'} ENCERRADA${officer.closed === 1 ? '' : 'S'}`,
             `CANSACO ....... ${Math.round(officer.fatigue * 100)}%    MORAL ${Math.round(officer.morale * 100)}%`,
-            `CONDUTA ....... ${officer.conduct > 0.15 ? 'EXEMPLAR' : officer.conduct < -0.15 ? 'SOB OBSERVACAO' : 'REGULAR'}`,
+            `CONDUTA ....... ${standing(officer)}`,
             `EQUIPAMENTO ... ${plain(gearLine(officer.kit))}`,
           ]
         : []),
       '',
-      '0 VOLTA',
+      own ? '1 O SEU BOLSO    0 VOLTA' : '0 VOLTA',
     ],
     photo: photoOf(file),
-    keys: { '0': () => terminal.wait(pcFiles, 300, false), Escape: () => terminal.wait(pcFiles, 300, false) },
+    keys: {
+      ...(own ? { '1': () => terminal.wait(() => pcPocket(file), 600, false) } : {}),
+      '0': () => terminal.wait(pcFiles, 300, false),
+      Escape: () => terminal.wait(pcFiles, 300, false),
+    },
   });
 }
 
-const NATURE: Record<CallKind, string> = { acidente: 'ACIDENTE C/ VITIMA', pane: 'PANE MECANICA' };
+const NATURE: Record<CallKind, string> = { acidente: 'ACIDENTE C/ VITIMA', pane: 'PANE MECANICA', forte: 'ASSALTO CARRO-FORTE', carga: 'ROUBO DE CARGA', banco: 'ASSALTO A BANCO' };
 const VICTIMS: Record<Report['victims'], string> = { nenhuma: 'NENHUMA', ferido: 'FERIDO SOCORRIDO', obito: 'OBITO NO LOCAL' };
 
 function pcReports(): void {
@@ -2052,7 +2503,7 @@ function draft(report: Report): string[] {
     `BO ${report.number} - 2a via da ocorrencia`,
     '',
     `Vtr ${report.unit} - ${report.by}`,
-    report.kind === 'acidente' ? 'Acidente, c/ vitima' : 'Pane, carro parado no acost.',
+    { acidente: 'Acidente, c/ vitima', pane: 'Pane, carro parado no acost.', forte: 'Assalto a carro-forte', carga: 'Roubo de carga', banco: 'Assalto a banco, em fuga' }[report.kind],
     `${report.road} km ${report.km}`,
     `as ${report.hour}`,
     report.victims === 'nenhuma' ? 'sem vitimas' : report.victims === 'obito' ? '1 obito no local' : '1 ferido, levado p/ resgate',
@@ -2084,7 +2535,7 @@ function typeReport(report: Report, done: Typed): void {
   const paper = draft(report);
   const leave = (): void => terminal.wait(pcReports, 300, false);
   if (!done.nature)
-    return terminal.show({ lines: [...form(), '', 'NATUREZA:  1 ACIDENTE C/ VITIMA   2 PANE MECANICA'], paper, keys: { '1': () => next({ nature: 'acidente' }), '2': () => next({ nature: 'pane' }), Escape: leave } });
+    return terminal.show({ lines: [...form(), '', 'NATUREZA:  1 ACIDENTE C/ VITIMA     2 PANE MECANICA', '           3 ASSALTO CARRO-FORTE    4 ROUBO DE CARGA', '           5 ASSALTO A BANCO'], paper, keys: { '1': () => next({ nature: 'acidente' }), '2': () => next({ nature: 'pane' }), '3': () => next({ nature: 'forte' }), '4': () => next({ nature: 'carga' }), '5': () => next({ nature: 'banco' }), Escape: leave } });
   if (done.road === undefined) return terminal.show({ lines: form(), paper, input: { label: 'RODOVIA', max: 8, enter: (text) => next({ road: text }) }, keys: { Escape: leave } });
   if (done.km === undefined) return terminal.show({ lines: form(), paper, input: { label: 'KM', max: 4, enter: (text) => next({ km: text }) }, keys: { Escape: leave } });
   if (done.hour === undefined) return terminal.show({ lines: form(), paper, input: { label: 'HORA (HH:MM)', max: 5, enter: (text) => next({ hour: text }) }, keys: { Escape: leave } });
@@ -2371,7 +2822,7 @@ function commute(dt: number): void {
 }
 
 // --- racha (owner, 21/12): a test from the main menu. Franco to Ribeirão Negro down the whole
-// dual highway, the player in red against a rival in the same car in blue, light traffic; past
+// dual highway, the player against a rival, each in the car and colour picked (owner, 22/12), light traffic; past
 // the police post three patrols set off after them.
 
 /** The cars one can race in, and how they go. */
@@ -2385,6 +2836,8 @@ interface Racer {
   spec: () => VehicleSpec;
   accent?: string;
   tow?: boolean;
+  /** Built otherwise than by kind, colour and accent. */
+  model?: (color: string) => CarModel;
 }
 /** Every vehicle in the game (owner, 21/12), from the shortest to the longest. */
 const RACERS: readonly Racer[] = [
@@ -2395,23 +2848,22 @@ const RACERS: readonly Racer[] = [
   { id: 'beetle', kind: 'beetle', maker: 'Tiê', name: 'Besouro 1300', type: 'carro popular', spec: () => rachaSpec('beetle') },
   { id: 'notch', kind: 'notch', maker: 'Cordilheira', name: 'Tubarão', type: 'sedanzinho', spec: () => rachaSpec('notch') },
   { id: 'van', kind: 'van', maker: 'Tiê', name: 'Mutirão', type: 'perua', spec: () => rachaSpec('van'), accent: '#f2efe6' },
+  { id: 'ambulancia', kind: 'van', maker: 'Tiê', name: 'Ambulância', type: 'ambulância', spec: () => AMBULANCE, model: (color) => ambulanceModel(color).model },
   { id: 'sedan', kind: 'sedan', maker: 'Tiê', name: 'Marquês', type: 'sedã', spec: () => rachaSpec('sedan') },
   { id: 'suv', kind: 'suv', maker: 'Cordilheira', name: 'Boiadeiro', type: 'utilitário', spec: () => rachaSpec('suv') },
   { id: 'patrol', kind: 'patrol', maker: 'Cordilheira', name: 'Chapadão', type: 'viatura', spec: () => PATROL_UTILITY },
   { id: 'dually', kind: 'dually', maker: 'JC', name: 'JC 20', type: 'caminhonete', spec: () => DUALLY },
   { id: 'guincho', kind: 'dually', maker: 'JC', name: 'JC 20 guincho', type: 'guincho', spec: () => WRECKER, tow: true },
   { id: 'truck', kind: 'truck', maker: 'Carcará', name: 'Carcará 11', type: 'caminhão', spec: () => rachaSpec('truck') },
+  { id: 'jacare', kind: 'truck', maker: 'Carcará', name: 'Jacaré', type: 'guincho grande', spec: () => rachaSpec('truck'), tow: true },
   { id: 'bus', kind: 'bus', maker: 'Jatobá', name: 'Jatobá Estradeiro', type: 'ônibus', spec: () => rachaSpec('bus'), accent: '#f2efe6' },
 ];
-/** The player's red and the rival's blue. */
-const RACHA_RED = '#c23b2e';
-const RACHA_BLUE = '#2a5aa8';
 function racerModel(racer: Racer, color: string): CarModel {
-  return buildCar({ kind: racer.kind, color, accent: racer.accent, tow: racer.tow });
+  return racer.model?.(color) ?? buildCar({ kind: racer.kind, color, accent: racer.accent, tow: racer.tow });
 }
 
 interface Racha {
-  car: string;
+  choice: RachaChoice;
   phase: 'count' | 'race' | 'over';
   timer: number;
   rival: Driver;
@@ -2433,6 +2885,8 @@ interface Racha {
   /** How the player got off the line, and the revs the rival holds waiting for it. */
   launch: 'weak' | 'good' | 'hot' | null;
   rivalRevs: number;
+  /** Seconds the rival takes to go once it is green. */
+  rivalLate: number;
 }
 let racha: Racha | null = null;
 const rachaPanel = document.createElement('div');
@@ -2444,20 +2898,23 @@ function rachaSpec(kind: VehicleKind): VehicleSpec {
   return KINDS.find((k) => k.model === kind)?.spec ?? CAR;
 }
 
-function startRacha(id: string): void {
-  const chosen = RACERS.find((r) => r.id === id) ?? RACERS[1]!;
+function startRacha(choice: RachaChoice): void {
+  const { mine, rival: his } = choice;
+  const byId = (id: string): Racer => RACERS.find((r) => r.id === id) ?? RACERS[1]!;
+  const chosen = byId(mine.car);
+  const against = byId(his.car ?? mine.car);
   const road = track.strands.find((strand) => strand.code === 'RE-34') ?? track.strands[0]!;
   const start = road.first + 260;
   const finish = road.last - 420;
   trafficScale = 0.3;
-  // The player's car: the chosen one, in red, on the start line in the outer lane, engine running.
+  // The player's car: the chosen one, on the start line in the outer lane, engine running.
   if (onFoot) {
     onFoot.figure.removeFromParent();
     onFoot.shadow.removeFromParent();
     onFoot = null;
   }
   player.model.root.removeFromParent();
-  player = new Vehicle(racerModel(chosen, RACHA_RED), chosen.spec());
+  player = new Vehicle(racerModel(chosen, mine.color), chosen.spec());
   scene.add(player.model.root);
   headlight.position.set(0, 0.9, player.model.length / 2);
   headlight.target.position.set(0, 0, player.model.length / 2 + 14);
@@ -2467,22 +2924,25 @@ function startRacha(id: string): void {
   player.trackIndex = start;
   player.fuel = player.tank;
   player.ignition = true;
-  player.awd = sessionStorage.getItem('tresvias.rachaAwd') !== '0';
+  player.awd = mine.awd;
   playerAboard = true;
-  // The rival beside, in the inner lane, in blue.
-  const vehicle = new Vehicle(racerModel(chosen, RACHA_BLUE), chosen.spec());
+  // The rival beside, in the inner lane.
+  const vehicle = new Vehicle(racerModel(against, his.color), against.spec());
+  vehicle.awd = his.awd;
   scene.add(vehicle.model.root);
   const beside = track.offset(start, layout.home(start, 1, true));
   vehicle.place(beside.x, beside.z, track.heading(start));
   vehicle.trackIndex = start;
-  const rival: Driver = { vehicle, direction: 1, cruise: 46, aboard: true, still: 0, waiting: false, call: true, racer: true, inner: true, road: road.first };
+  const rival: Driver = { vehicle, direction: 1, cruise: 46, aboard: true, still: 0, waiting: false, call: true, racer: true, skill: RIVALS[choice.level], inner: true, road: road.first };
   traffic.push(rival);
-  racha = { car: chosen.id, phase: 'count', timer: 0, rival, chasers: [], start, finish, called: false, rivalDown: false, crashed: false, still: 0, caught: 0, result: null, launch: null, rivalRevs: 0.48 + Math.random() * 0.14 };
+  const { revs, late } = RIVALS[choice.level];
+  const between = ([low, high]: readonly [number, number]): number => low + Math.random() * (high - low);
+  racha = { choice, phase: 'count', timer: 0, rival, chasers: [], start, finish, called: false, rivalDown: false, crashed: false, still: 0, caught: 0, result: null, launch: null, rivalRevs: between(revs[Math.floor(Math.random() * revs.length)]!), rivalLate: between(late) };
   // Out of gear on the line: the throttle only revs the engine (owner, 21/12).
   player.neutral = vehicle.neutral = true;
   stream.rebuildNear(player.x, player.z, 400);
   view.settle(player.heading);
-  note(`Racha: ${chosen.name}, você de vermelho, o rival de azul. De Franco a Ribeirão Negro pela duplicada.`);
+  note(`Racha: ${chosen.name}, contra ${against === chosen ? 'outro igual' : against.name}. De Franco a Ribeirão Negro pela duplicada.`);
 }
 
 /** Past the post, three patrols come out of its yard after the player. */
@@ -2490,7 +2950,7 @@ function callChasers(r: Racha): void {
   r.called = true;
   const post = policeAt(track);
   for (let n = 0; n < 3; n += 1) {
-    const vehicle = new Vehicle(patrolModel(), { ...PATROL_UTILITY, torque: 345 });
+    const vehicle = new Vehicle(patrolModel(`1${n + 1}`), { ...PATROL_UTILITY, torque: 345 });
     scene.add(vehicle.model.root);
     // Out of the yard one behind the other, a lane each in turn, well apart.
     const index = track.along(post, -15 - n * 30, 30);
@@ -2512,6 +2972,8 @@ function callChasers(r: Racha): void {
  */
 function chaseDrive(driver: Driver): void {
   const v = driver.vehicle;
+  const hunter = getaway?.hunters.find((one) => one.vehicle === v);
+  if (hunter) return getaway!.drive(hunter, 1 / 60);
   const gap = driver.direction * track.between(v.trackIndex, player.trackIndex);
   const index = v.trackIndex;
   const edge = layout.edge(index, driver.direction);
@@ -2542,15 +3004,193 @@ let helpStuck = 0;
 /** Where the player has moved the view while watching (WASD), from what the scene shows. */
 const lookAround = new THREE.Vector3();
 
+/**
+ * Done, and clear of the scene: from there on it is ordinary traffic, load and all, so that the
+ * next one can set off without waiting for it to be out of sight. The player's own car stays with it.
+ */
+function handOver(driver: Driver | null): boolean {
+  const job = driver?.rescue ?? driver?.tow;
+  const { site } = aftermath;
+  if (!driver || !site || job?.phase !== 'leaving' || driver.vehicle.wrecked || !driver.aboard) return false;
+  if (outOfSight(driver)) return true;
+  if ((driver.tow && (carGone || driver.tow.operator)) || driver.vehicle.speed < 3) return false;
+  return driver.direction * track.between(site.index, driver.vehicle.trackIndex) > 50;
+}
+
+function letGo(driver: Driver): void {
+  const lamps = driver.rescue?.lights ?? driver.vehicle.model.beacons;
+  lamps.forEach((lamp) => (lamp.material as THREE.MeshBasicMaterial).color.set(driver.tow ? '#6a4410' : '#5a1410'));
+  driver.rescue = undefined;
+  driver.tow = undefined;
+  driver.relief = true;
+  if (driver === ambulance) ambulance = null;
+  if (driver === towTruck) towTruck = null;
+}
+
 /** Past the fog, as seen from the scene of the crash. */
 function outOfSight(driver: Driver): boolean {
   const at = aftermath.centre();
   return Math.hypot(driver.vehicle.x - at.x, driver.vehicle.z - at.z) > 150;
 }
 
-/** The player is out of the race and watches the police at work. */
+/** The player is out of the race, or his officer is down, and watches the police at work. */
 function watching(): boolean {
-  return !!racha?.crashed && aftermath.running;
+  return aftermath.running && (racha ? racha.crashed : fallen());
+}
+
+/** WASD moves the view about the scene. */
+function lookRound(dt: number): void {
+  const ahead = (down('KeyW') ? 1 : 0) - (down('KeyS') ? 1 : 0);
+  const aside = (down('KeyD') ? 1 : 0) - (down('KeyA') ? 1 : 0);
+  const [sin, cos] = [Math.sin(view.heading), Math.cos(view.heading)];
+  lookAround.x += (ahead * sin - aside * cos) * 22 * dt;
+  lookAround.z += (ahead * cos + aside * sin) * 22 * dt;
+  lookAround.clampLength(0, 60);
+}
+
+/** The scene's own time; help that is done but cannot get out of there is taken off after a while. */
+function runScene(dt: number): void {
+  aftermath.update(dt);
+  helpStuck = aftermath.running && [ambulance, towTruck].some((one) => (one?.rescue ?? one?.tow)?.phase === 'leaving' && one!.vehicle.speed < 0.3) ? helpStuck + dt : 0;
+  if (helpStuck <= 10) return;
+  if (ambulance?.rescue?.phase === 'leaving') removeAmbulance();
+  if (towTruck?.tow?.phase === 'leaving') removeTow();
+  helpStuck = 0;
+}
+
+function flashBeacons(v: Vehicle): void {
+  const flash = Math.floor(clockTime * 5) % 2;
+  const [red, blue] = v.model.beacons;
+  if (red) (red.material as THREE.MeshLambertMaterial).color.set(flash ? '#ff2020' : '#4a0808');
+  if (blue) (blue.material as THREE.MeshLambertMaterial).color.set(flash ? '#0a1a4a' : '#2060ff');
+}
+
+// --- crashes anywhere on the road (owner, 22/12: "a polícia precisa vir e organizar todos os
+// acidentes"): the same scene as the racha's, in free play and in the campaign
+
+/** Seconds a crash has lain there with nobody seeing to it, and the player has been down. */
+let unattended = 0;
+let downFor = 0;
+/** Crashes this near the player are attended; a scene left this far behind is over. */
+const SCENE_NEAR = 350;
+const SCENE_FAR = 650;
+
+/** The player's officer cannot go on by himself: run over, thrown out and badly hurt, or on the roof. */
+function fallen(): boolean {
+  if (racha) return false;
+  if (onFoot) return onFoot.down;
+  if (!playerAboard) return !thrownOfficer || thrownOfficer.serious;
+  return player.rolledOver;
+}
+
+/** A crash the police should see to: the player's own first, then the nearest. */
+function crashNear(): { x: number; z: number; speed: number; trackIndex: number } | null {
+  const byRoad = (at: { x: number; z: number }, hint: number): boolean => {
+    const place = track.locate(at.x, at.z, hint);
+    const out = Math.abs(place.lateral) - layout.edge(place.index, place.lateral);
+    return out < (Math.hypot(at.x - base.centre.x, at.z - base.centre.z) < 80 ? 6 : 25);
+  };
+  const here = onFoot ?? player;
+  if (fallen()) {
+    const at = onFoot ? { x: onFoot.x, z: onFoot.z, speed: 0, trackIndex: player.trackIndex } : player;
+    return byRoad(at, player.trackIndex) ? at : null;
+  }
+  const mending = (driver: Driver): boolean =>
+    canRemount(driver) && (remounting.some((one) => one.driver === driver) || casualties.waiting().some((victim) => victim.remount?.driver === driver && !victim.serious));
+  const found: { x: number; z: number; speed: number; trackIndex: number }[] = traffic
+    .filter((d) => !d.waiting && !d.held && !d.stop && d !== smuggler && d !== call?.driver && towTruck?.tow?.target !== d)
+    .filter((d) => (d.vehicle.wrecked || (!!d.vehicle.fall && !d.aboard)) && !mending(d))
+    .map((d) => d.vehicle);
+  // The officer's own patrol, with him fit: broken, not just out of petrol.
+  if (!carGone && !riding && brokenDown() && player.fuel > 0 && player.speed < 1 && towTruck?.tow?.target !== ownTow) found.push(player);
+  for (const victim of casualties.waiting()) {
+    if (victim === thrownOfficer || victim === call?.victim || (!victim.serious && victim.state !== 'dead')) continue;
+    const at = victim.figure.position;
+    found.push({ x: at.x, z: at.z, speed: 0, trackIndex: track.locate(at.x, at.z, player.trackIndex).index });
+  }
+  const far = (at: { x: number; z: number }): number => Math.hypot(at.x - here.x, at.z - here.z);
+  return found.filter((at) => far(at) < SCENE_NEAR && byRoad(at, at.trackIndex)).sort((a, b) => far(a) - far(b))[0] ?? null;
+}
+
+function roadScenes(dt: number): void {
+  if (racha) return;
+  const here = onFoot ?? player;
+  const out = fallen();
+  downFor = out ? downFor + dt : 0;
+  // The police are after the getaway car, not seeing to crashes.
+  if (getaway) return;
+  // No medics into a gunfight: once it is over; or, with the player down, once the gang has had time to go.
+  if (heist && !aftermath.running) {
+    unattended = 0;
+    if (!out || downFor < 40) return;
+    heistLost();
+  }
+  if (aftermath.running) {
+    const at = aftermath.centre();
+    const away = Math.hypot(at.x - here.x, at.z - here.z);
+    // Too far behind; or the player went down somewhere else, and that comes first.
+    if (out ? away > 90 : away > SCENE_FAR) return aftermath.clear();
+    if (out) lookRound(dt);
+    else lookAround.set(0, 0, 0);
+    for (const driver of traffic) if (driver.scene) flashBeacons(driver.vehicle);
+    runScene(dt);
+    // A big one goes on without him, once the ambulance has him.
+    const taken = downFor > 240 && !casualties.waiting().some((victim) => victim === thrownOfficer || victim.shirt === UNIFORM);
+    if (!aftermath.finished && !(out && (taken || downFor > 600))) return;
+    // Seen to: the officer is brought back to the post, and so is one left on foot without his car.
+    const stranded = !!onFoot && !onFoot.down && Math.hypot(onFoot.x - player.x, onFoot.z - player.z) > 400 && Math.hypot(player.x - base.centre.x, player.z - base.centre.z) < 80;
+    aftermath.clear();
+    if (out || stranded) backOnDuty(out);
+    return;
+  }
+  const at = crashNear();
+  // Out in the fields, where no road leads: they fetch him all the same.
+  if (out && !at && downFor > 25) return backOnDuty(true);
+  // With the player's own lane closed or checkpoint up, the accident is his.
+  if (!at || (!out && (closure || checkpoint))) {
+    unattended = 0;
+    return;
+  }
+  unattended += dt;
+  // The player by it, fit to see to it, gets the first go.
+  if (unattended < (!out && Math.hypot(at.x - here.x, at.z - here.z) < 120 ? 20 : 6)) return;
+  unattended = 0;
+  if (closure) toggleClosure();
+  if (checkpoint) {
+    toggleCheckpoint();
+    dropPartner(checkpoint);
+    checkpoint = null;
+  }
+  lookAround.set(0, 0, 0);
+  const near = (x: number, z: number): boolean => Math.hypot(x - at.x, z - at.z) < 90;
+  const wrecks = traffic.filter((d) => !d.waiting && d.vehicle.wrecked && near(d.vehicle.x, d.vehicle.z)).length;
+  const hurt = casualties.waiting().some((victim) => near(victim.figure.position.x, victim.figure.position.z));
+  aftermath.begin(at, [], out || hurt || wrecks > 1 ? 2 : 1);
+}
+
+/** Back at the post, the campaign goes on: patched up, or given a lift. The vehicle is mended on the post's budget. */
+function backOnDuty(hurt: boolean): void {
+  aftermath.clear();
+  carGone = false;
+  ownTow = null;
+  riding = null;
+  removeTow();
+  for (const victim of casualties.waiting()) if (victim === thrownOfficer || (hurt && victim.shirt === UNIFORM)) casualties.remove(victim);
+  thrownOfficer = null;
+  me.hurt = 0;
+  shotDown = false;
+  if (heist) clearHeist();
+  clearGetaway();
+  witness = 0;
+  downFor = 0;
+  sky.hour = (sky.hour + (hurt ? 1 : 0.25)) % 24;
+  // One still waiting for an answer on the radio goes on waiting.
+  if (call && call.phase !== 'offered') {
+    if (call.driver) call.driver.call = call.driver.breakdown = false;
+    call = null;
+  }
+  returnToPost();
+  note(hurt ? 'Você foi atendido e está de volta ao posto. O serviço continua.' : 'Os colegas deram uma carona até o posto.');
 }
 
 /** Some of those thrown out at full speed do not make it. */
@@ -2582,7 +3222,7 @@ function afterCrash(r: Racha, dt: number): void {
     if (playerAboard && !player.rolledOver && r.still > (player.burning ? 0.3 : 1.2)) {
       playerAboard = false;
       const door = doorOf(player);
-      const walker = new Walker(door.x, door.z, player.heading + Math.PI / 2, RACHA_RED);
+      const walker = new Walker(door.x, door.z, player.heading + Math.PI / 2, r.choice.mine.color);
       const at = track.locate(door.x, door.z, player.trackIndex);
       const side = at.lateral >= 0 ? 1 : -1;
       walker.target = track.offset(at.index + 3, side * (layout.edge(at.index, side) + 4.5));
@@ -2590,26 +3230,14 @@ function afterCrash(r: Racha, dt: number): void {
       scene.add(walker.figure, walker.shadow);
       aftermath.suspect(walker);
     }
-    const ahead = (down('KeyW') ? 1 : 0) - (down('KeyS') ? 1 : 0);
-    const aside = (down('KeyD') ? 1 : 0) - (down('KeyA') ? 1 : 0);
-    const [sin, cos] = [Math.sin(view.heading), Math.cos(view.heading)];
-    lookAround.x += (ahead * sin - aside * cos) * 22 * dt;
-    lookAround.z += (ahead * cos + aside * sin) * 22 * dt;
-    lookAround.clampLength(0, 60);
+    lookRound(dt);
     rachaPanel.textContent = `${r.result}\n${aftermath.status}\nEnter corre de novo · WASD olha em volta · Esc menu`;
   } else if (aftermath.running) {
     // The rival's crash, with the player still racing: left far behind, it is over.
     const at = aftermath.centre();
     if (Math.hypot(at.x - player.x, at.z - player.z) > 320) aftermath.clear();
   }
-  aftermath.update(dt);
-  // Help that is done but cannot get out of there is taken off after a while.
-  helpStuck = aftermath.running && [ambulance, towTruck].some((one) => (one?.rescue ?? one?.tow)?.phase === 'leaving' && one!.vehicle.speed < 0.3) ? helpStuck + dt : 0;
-  if (helpStuck > 10) {
-    if (ambulance?.rescue?.phase === 'leaving') removeAmbulance();
-    if (towTruck?.tow?.phase === 'leaving') removeTow();
-    helpStuck = 0;
-  }
+  runScene(dt);
 }
 
 /** The revs that get a vehicle off the line well, as its dial shows them: "3 e 4" (x1000). */
@@ -2625,13 +3253,8 @@ function rachaTick(dt: number): void {
   const r = racha;
   if (!r) return;
   r.timer += dt;
-  const flash = Math.floor(clockTime * 5) % 2;
   afterCrash(r, dt);
-  for (const chaser of r.chasers) {
-    const [red, blue] = chaser.vehicle.model.beacons;
-    if (red) (red.material as THREE.MeshLambertMaterial).color.set(flash ? '#ff2020' : '#4a0808');
-    if (blue) (blue.material as THREE.MeshLambertMaterial).color.set(flash ? '#0a1a4a' : '#2060ff');
-  }
+  for (const chaser of r.chasers) flashBeacons(chaser.vehicle);
   const left = (v: Vehicle): number => Math.max(0, track.between(v.trackIndex, r.finish));
   if (r.phase === 'count') {
     // In neutral, held on the brake: W only revs. At the green it drops into first with the
@@ -2644,13 +3267,14 @@ function rachaTick(dt: number): void {
     rachaPanel.style.display = 'block';
     if (r.timer >= 3) {
       r.launch = player.engage();
-      r.rival.vehicle.engage();
       player.brake = 0;
       r.phase = 'race';
       r.timer = 0;
     }
     return;
   }
+  // The rival goes when he sees the green, the slower ones a little after it.
+  if (r.rival.vehicle.neutral && (r.timer >= r.rivalLate || r.phase === 'over')) r.rival.vehicle.engage();
   if (r.phase === 'over') return;
   if (!r.called && track.between(policeAt(track), player.trackIndex) > 0) callChasers(r);
   const mine = left(player);
@@ -2678,7 +3302,7 @@ function rachaTick(dt: number): void {
     end('BATEU. Fim do racha.');
     return playerCrashed(r);
   }
-  if (mine <= 0) return end(theirs <= 0 ? 'CHEGOU EM 2º. O azul ganhou.' : 'VOCÊ GANHOU! Chegou em 1º em Ribeirão Negro.');
+  if (mine <= 0) return end(theirs <= 0 ? 'CHEGOU EM 2º. O rival ganhou.' : 'VOCÊ GANHOU! Chegou em 1º em Ribeirão Negro.');
   if (theirs <= 0) {
     r.rival.racer = false;
     r.rival.cruise = 20;
@@ -2687,13 +3311,13 @@ function rachaTick(dt: number): void {
   const chasing = r.chasers.filter((c) => !c.scene && !c.vehicle.wrecked && c.aboard).length;
   const launched =
     player.wheelspin > 0.5 ? '\nPNEU CANTANDO: alivie o W' : r.timer > 2.5 ? '' : r.launch === 'good' ? '\nboa largada!' : r.launch === 'weak' ? '\nlargada fraca: faltou giro' : '';
-  rachaPanel.textContent = `RACHA  ${place}  faltam ${(mine / 1000).toFixed(1)} km${r.called ? `  ·  viaturas atrás: ${chasing}` : ''}${theirs <= 0 ? '\no azul já chegou' : ''}${launched}`;
+  rachaPanel.textContent = `RACHA  ${place}  faltam ${(mine / 1000).toFixed(1)} km${r.called ? `  ·  viaturas atrás: ${chasing}` : ''}${theirs <= 0 ? '\no rival já chegou' : ''}${launched}`;
 }
 
 window.addEventListener('keydown', (event) => {
   if (!racha || racha.phase !== 'over' || event.code !== 'Enter' || menu.open) return;
   sessionStorage.setItem('tresvias.newMode', 'racha');
-  sessionStorage.setItem('tresvias.rachaCar', racha.car);
+  storeChoice(racha.choice);
   sessionStorage.setItem('tresvias.skipTitle', '1');
   location.reload();
 });
@@ -2943,7 +3567,7 @@ function showPost(): void {
   );
   const rooms = ORDER.filter((kind) => base.count(kind)).map((kind) => `${ROOMS[kind].name}${base.count(kind) > 1 ? ' ×' + base.count(kind) : ''}`);
   buildPanel.textContent = [
-    `POSTO · ${sky.clock} · verba Cr$ ${base.budget} mil`,
+    `POSTO · ${sky.clock} · verba Cr$ ${base.budget} mil${me.dirty > 0 ? ` · no seu bolso: Cr$ ${me.dirty} mil` : ''}`,
     '',
     ...rows,
     '',
@@ -3035,9 +3659,6 @@ function guns(dt: number): void {
   }
   if (onFoot) onFoot.aiming = !!armed && view.aimHeld && !base.building;
   view.zoomKey = !onFoot;
-  // Aiming a gun that reaches far, the camera backs off to show where it reaches.
-  view.reach = onFoot && armed && onFoot.aiming && !base.building ? Math.max(1, 0.75 + WEAPONS[armed].range / 45) : 1;
-  sights(dt);
   walkGuide(dt);
   if (onFoot && armed && WEAPONS[armed].automatic && view.held && !base.building) fire();
 }
@@ -3058,6 +3679,10 @@ const casualties = new Victims(scene, debris, labelLayer);
 // --- after a crash in the racha (owner, 21/12): the police see to all of it (game/aftermath.ts)
 
 const PATROL_DARK = ['#4a0808', '#0a1a4a'] as const;
+/** Not the scene's to take: the vehicles held, stopped or in the player's own call. */
+function ours(driver: Driver): boolean {
+  return !!racha || (!driver.held && !driver.stop && driver !== smuggler && (driver !== call?.driver || fallen()));
+}
 const aftermath: Aftermath = new Aftermath({
   scene,
   track,
@@ -3067,17 +3692,23 @@ const aftermath: Aftermath = new Aftermath({
   effects,
   wrecks: () => {
     const all = traffic
-      .filter((driver) => !driver.waiting && !helping(driver) && (driver.vehicle.wrecked || !driver.aboard))
-      .map((driver) => ({ vehicle: driver.vehicle, trapped: driver.aboard && driver.vehicle.rolledOver }));
-    if (racha?.crashed && !carGone && (player.wrecked || !playerAboard)) all.push({ vehicle: player, trapped: playerAboard && player.rolledOver });
+      .filter((driver) => !driver.waiting && !helping(driver) && (driver.vehicle.wrecked || !driver.aboard) && ours(driver))
+      .map((driver) => ({ vehicle: driver.vehicle, trapped: (driver.aboard && driver.vehicle.rolledOver) || casualties.within(driver.vehicle).length > 0 }));
+    if (!carGone && (racha ? racha.crashed && (player.wrecked || !playerAboard) : brokenDown() || (fallen() && !onFoot))) all.push({ vehicle: player, trapped: (playerAboard && player.rolledOver) || casualties.within(player).length > 0 });
     return all;
   },
   extract: (v) => {
     const driver = driverOf(v);
+    // Those hurt in there first, one at a time.
+    const inside = casualties.within(v)[0];
+    if (inside) {
+      casualties.takeOut(inside);
+      return inside;
+    }
     if (v === player) playerAboard = false;
     else if (driver) driver.aboard = false;
-    const shirt = driver?.scene ? UNIFORM : SHIRTS[victims % SHIRTS.length]!;
-    const figure = buildFigure(shirt);
+    const { shirt, seed } = atTheWheel(v, driver);
+    const figure = buildFigure(shirt, { seed });
     const door = doorOf(v);
     figure.position.set(door.x, 0.6, door.z);
     victims += 1;
@@ -3094,19 +3725,27 @@ const aftermath: Aftermath = new Aftermath({
   enlist: (unit) => {
     (unit as Driver).scene = true;
   },
+  inSight: (v) => watching() || !!racha || Math.hypot(v.x - (onFoot ?? player).x, v.z - (onFoot ?? player).z) < 190,
+  mayRise: (victim) => victim === thrownOfficer,
+  // The Central's call is the player's: his to answer and to see to (owner, 22/12).
+  spared: (victim) => victim === call?.victim && !fallen(),
   reinforce: (site, count) => {
     const units: Driver[] = [];
+    let from = Math.round(track.along(site.index, -site.direction * 280, 40));
     for (let n = 0; n < count; n += 1) {
-      const index = Math.round(track.along(site.index, -site.direction * (280 + n * 28), 40));
-      const vehicle = new Vehicle(patrolModel(), PATROL_UTILITY);
+      const index = clearStart(from, site.direction);
+      from = Math.round(track.along(index, -site.direction * 28, 40));
+      // No road that way to come down.
+      if (site.direction * track.between(index, site.index) < 45 || (n > 0 && index === units[n - 1]?.vehicle.trackIndex)) break;
+      const vehicle = new Vehicle(patrolModel(`0${n + 5}`), PATROL_UTILITY);
       scene.add(vehicle.model.root);
       const at = track.offset(index, layout.home(index, site.direction));
       vehicle.place(at.x, at.z, track.heading(index) + (site.direction < 0 ? Math.PI : 0), 22);
       vehicle.trackIndex = index;
       vehicle.ignition = true;
-      units.push({ vehicle, direction: site.direction, cruise: 30, aboard: true, still: 0, waiting: false, call: true, chase: true, road: track.strand(index).first });
+      units.push({ vehicle, direction: site.direction, cruise: 30, aboard: true, still: 0, waiting: false, call: true, chase: true, relief: true, road: track.strand(index).first });
+      traffic.push(units[units.length - 1]!);
     }
-    traffic.push(...units);
     racha?.chasers.push(...units);
     return units;
   },
@@ -3179,7 +3818,7 @@ const aftermath: Aftermath = new Aftermath({
   callAmbulance: (who) => {
     const uncalled = casualties.waiting().filter((victim) => !victim.called && (victim.state === 'dead') === (who === 'dead'));
     if (!uncalled.length) return;
-    if (ambulance?.rescue?.phase === 'leaving' && outOfSight(ambulance)) removeAmbulance();
+    if (ambulance && handOver(ambulance)) outOfSight(ambulance) ? removeAmbulance() : letGo(ambulance);
     const job = ambulance?.rescue;
     if (!job) return callAmbulance(who);
     // One is on its way already: it takes these too.
@@ -3194,17 +3833,30 @@ const aftermath: Aftermath = new Aftermath({
       ambulance = null;
       for (const victim of casualties.waiting()) victim.called = false;
     }
-    return ambulance !== null && !(ambulance.rescue?.phase === 'leaving' && outOfSight(ambulance));
+    return ambulance !== null && !handOver(ambulance);
   },
   loading: (victim) => ambulance?.rescue?.target === victim && ambulance.rescue.phase === 'stopped' && ambulance.rescue.step !== 'to',
+  canRecover: (victim) => ambulance?.rescue?.target !== victim || ambulance.rescue.phase === 'coming',
   callTow: () => {
-    if (towTruck?.tow?.phase === 'leaving' && outOfSight(towTruck)) removeTow();
+    if (towTruck && handOver(towTruck)) outOfSight(towTruck) ? removeTow() : letGo(towTruck);
     callTow();
   },
-  towBusy: () => towTruck !== null && !towTruck.vehicle.wrecked && towTruck.aboard && !(towTruck.tow?.phase === 'leaving' && outOfSight(towTruck)),
+  dismissTow: () => {
+    const job = towTruck?.tow;
+    // With a car already on the cable or the bed, it finishes on its own.
+    if (!job || job.phase === 'leaving' || job.load || job.step === 'back') return;
+    towCrewIn(job);
+    job.phase = 'leaving';
+  },
+  towBusy: () => towTruck !== null && !towTruck.vehicle.wrecked && towTruck.aboard && !handOver(towTruck),
   laneBusy: (): boolean => [towTruck, ambulance].some((one) => one !== null && !one.vehicle.wrecked && Math.hypot(one.vehicle.x - aftermath.centre().x, one.vehicle.z - aftermath.centre().z) < 55),
   scrap: (v) => {
     if (v === player) {
+      // His officer is fit: it is at the post when he gets there.
+      if (!racha && !fallen()) {
+        ownTow = null;
+        return deliverPatrol();
+      }
       carGone = true;
       ownTow = null;
       v.model.root.removeFromParent();
@@ -3372,14 +4024,20 @@ interface Driver {
   fixIn?: number;
   /** The rival in a racha: flat out, gives way to nobody. */
   racer?: boolean;
+  /** How well the racha's rival drives (its difficulty). */
+  skill?: (typeof RIVALS)[keyof typeof RIVALS];
   /** What its driver carries, when that is settled beforehand (the box truck of the second act). */
   papers?: Papers;
   /** In an illegal race on the highway (streetRace): what became of it, once settled. */
   street?: 'racing' | 'caught' | 'crashed' | 'escaped' | 'released';
+  /** One of a robbery's vehicles (game/heist.ts): standing there, or getting away. */
+  gang?: 'parked' | 'fleeing';
   /** A patrol chasing the player in a racha. */
   chase?: boolean;
   /** That patrol working at a crash (game/aftermath.ts drives it). */
   scene?: boolean;
+  /** Sent by the Central for that: off the map once it is done and out of sight. */
+  relief?: boolean;
   /** The patrol car that backs up the motorcycle: what it came to do. */
   backup?: Backup;
   /** Another of the post's patrols, driven by its officer. */
@@ -3393,7 +4051,7 @@ interface Driver {
 }
 
 /** What a motorcycle has no room for (owner, 21/12): a patrol car comes for it. */
-type BackupJob = 'blitz' | 'closure' | 'prisoner';
+type BackupJob = 'blitz' | 'closure' | 'prisoner' | 'gunfight';
 interface Backup {
   phase: 'coming' | 'stopped' | 'leaving';
   /** Where it was called to. */
@@ -3543,9 +4201,10 @@ const sirenLight = new THREE.PointLight('#ff2a1a', 0, 26, 1.2);
 /** The patrol's headlights, the one real light ahead (the others are pools on the ground). */
 const headlight = new THREE.SpotLight('#fff1c8', 0, 48, 0.55, 0.6, 1.1);
 
-function patrolModel(): CarModel {
+/** `unit`: the number on its roof (owner, 22/12); the post's first car is 01. */
+function patrolModel(unit = '01'): CarModel {
   // The PRB's navy (docs/referencias: the owner's photo of a patrol utility).
-  return buildCar({ kind: 'patrol', color: '#22305a' });
+  return buildCar({ kind: 'patrol', color: '#22305a', number: unit });
 }
 
 /** The post's civilian pickup, the JC 20: beige, after the owner's photo. */
@@ -3571,7 +4230,7 @@ function carName(v: Vehicle): string {
 function rebuilt(v: Vehicle): Vehicle {
   if (isWrecker(v)) return new Vehicle(wreckerModel(), WRECKER);
   if (v.model.kind === 'policeMoto') return new Vehicle(policeMotoModel(), POLICE_MOTO);
-  return v.model.kind === 'dually' ? new Vehicle(duallyModel(), DUALLY) : new Vehicle(patrolModel(), PATROL_UTILITY);
+  return v.model.kind === 'dually' ? new Vehicle(duallyModel(), DUALLY) : new Vehicle(patrolModel(v.model.root.userData.number as string | undefined), PATROL_UTILITY);
 }
 
 /**
@@ -3671,6 +4330,7 @@ function startOnFoot(): void {
 
 /** Into another car (`left`, parked): the lights move over, the one left behind stays parked with the brake on. */
 function swapCar(left: Vehicle): void {
+  const { lent } = jobs;
   parked = parked.map((car) => (car === left ? player : car));
   player.throttle = 0;
   player.brake = 1;
@@ -3692,7 +4352,9 @@ function swapCar(left: Vehicle): void {
   glass.clear();
   view.settle(player.heading);
   note(
-    isWrecker(player)
+    player === lent
+      ? 'Carro preparado, com um rádio que escuta a PRB. TAB mostra no mapa onde a turma espera.'
+      : isWrecker(player)
       ? 'Na JC 20 guincho: ré até o carro, desça e pegue o cabo atrás (E).'
       : player.model.kind === 'dually'
         ? 'Na JC 20 do posto: carro civil, sem rádio da frota nem giroflex.'
@@ -3922,7 +4584,9 @@ function heard(): Heard {
     others: traffic.filter((driver) => !driver.waiting).map((driver) => driver.vehicle),
     siren: siren && sirenTone > 0 && !onFoot && playerAboard && parkedFor < 2,
     sirenFast,
-    ambulance: ambulance?.rescue?.phase === 'coming' && !ambulance.rescue.hearse ? ambulance.vehicle : null,
+    // (After the getaway car, the nearest patrol's siren takes the ambulance's place.)
+    ambulance: ambulance?.rescue?.phase === 'coming' && !ambulance.rescue.hearse ? ambulance.vehicle : hunterNear(),
+    helicopter,
     wet: sky.wet,
     fires,
   };
@@ -3936,6 +4600,8 @@ function mood(): Mood {
   const muffled = papersOpen || shiftReport.open || menu.open || screenOpen();
   const near = (driver: Driver, reach: number): boolean => Math.hypot(driver.vehicle.x - here.x, driver.vehicle.z - here.z) < reach;
   const chasing = (): boolean =>
+    gunfight.hot ||
+    getaway?.phase === 'run' ||
     traffic.some((driver) => !driver.waiting && ((driver.stop?.phase === 'fleeing' && near(driver, 190)) || (driver.street === 'racing' && siren && aboard && near(driver, 250))));
   const atHome = Math.hypot(here.x - base.centre.x, here.z - base.centre.z) < (onFoot ? 80 : 60) && (!aboard || player.speed < 8);
   const dark = sky.hour >= 19 || sky.hour < 5.5;
@@ -4074,7 +4740,13 @@ function steerLane(driver: Driver, lane: number): void {
     const aim = driver.aim ?? lane;
     driver.aim = aim + Math.max(-step, Math.min(step, lane - aim));
   }
-  steerAlong(v, driver.direction, driver.aim, driver.inner);
+  // Racing, a bend pushes it wide of where it aims: it aims that much inside.
+  const wide = driver.racer ? Math.max(-2, Math.min(2, 0.6 * (driver.aim - v.lateral))) : 0;
+  steerAlong(v, driver.direction, driver.aim + wide, driver.inner);
+  // At racing speed the brakes swing the tail out: he countersteers, as the player is helped to.
+  // (Only past the couple of degrees any fast bend takes, or it would not turn.)
+  const slide = Math.sign(v.slipAngleRear) * Math.max(0, Math.abs(v.slipAngleRear) - 0.03);
+  if (driver.racer) v.steerTarget = Math.max(-v.spec.maxSteer, Math.min(v.spec.maxSteer, v.steerTarget + (v.ride ? 1 : 0.7) * slide));
 }
 
 /** The speed a driver takes on the kind of road at a sample, and on its slope. */
@@ -4149,12 +4821,14 @@ function chooseLane(driver: Driver, must: boolean | undefined): void {
         return other !== v && gap > 0 && gap < reach && Math.abs(other.lateral - outer) < 1.8 && other.speed < roadSpeed(driver, index) - margin;
       });
     const room = layout.twoLanesFor(index, driver.direction, 300);
+    // Racing, it comes up on them twice as fast: out in good time, not braking and turning at once.
+    const sight = 20 + v.speed * (driver.racer ? 3.5 : 1);
     // Once out, stay out while there is anyone left to pass, so nobody weaves between lanes.
-    if (now) want = room === 0 || slower(35 + v.speed, 1);
-    else want = room >= 260 && slower(20 + v.speed, 2.5);
+    if (now) want = room === 0 || slower(driver.racer ? sight + 30 : 35 + v.speed, 1);
+    else want = room >= 260 && slower(sight, 2.5);
   }
   if (want === now || !laneFree(driver, want)) return;
-  if (must === undefined && clockTime - (driver.changed ?? -10) < 3) return;
+  if (must === undefined && clockTime - (driver.changed ?? -10) < (driver.racer && want ? 0.5 : 3)) return;
   driver.inner = want;
   driver.changed = clockTime;
 }
@@ -4168,7 +4842,7 @@ function goRound(driver: Driver, home: number, free: boolean): { lane: number; p
   const v = driver.vehicle;
   const index = v.trackIndex;
   const { direction } = driver;
-  if (!free || helping(driver) || driver.stop || driver.patrol || driver.turn || checkpointLimit(driver) < Infinity) {
+  if (!free || helping(driver) || (driver.stop && !driver.gang) || driver.patrol || driver.turn || checkpointLimit(driver) < Infinity) {
     driver.stuckFor = 0;
     driver.goingRound = undefined;
     return null;
@@ -4289,10 +4963,15 @@ function driveTraffic(driver: Driver): void {
   const v = driver.vehicle;
   if (driver.scene && driver.aboard && !v.wrecked) return aftermath.drive(driver);
   if (driver.chase && driver.aboard && !v.wrecked) return chaseDrive(driver);
-  if (driver.racer && racha?.phase !== 'race') {
+  if (driver.racer && (racha?.phase !== 'race' || v.neutral)) {
     // On the line it blips the throttle to hold its revs, in neutral.
     v.throttle = v.neutral && racha && v.rpm < v.spec.redline * racha.rivalRevs ? 1 : 0;
     v.brake = 1;
+    // Over with him at speed: he stops in his lane, without locking up.
+    if (v.speed > 3) {
+      steerLane(driver, layout.home(v.trackIndex, driver.direction, driver.inner));
+      v.brake = v.spec.mass < 500 ? 0.3 : 0.5;
+    }
     return;
   }
   if (driver.breakdown) {
@@ -4399,6 +5078,8 @@ function driveTraffic(driver: Driver): void {
   if (siren && !onFoot) sirens.push(player);
   if (ambulance?.rescue?.phase === 'coming' && !ambulance.rescue.hearse && ambulance !== driver) sirens.push(ambulance.vehicle);
   if (backup?.backup?.phase === 'coming' && backup !== driver) sirens.push(backup.vehicle);
+  // Nobody argues with the getaway car either.
+  for (const other of traffic) if ((other.gang === 'fleeing' || (getaway && other.chase)) && other !== driver) sirens.push(other.vehicle);
   const yielding =
     !driver.rescue &&
     !driver.backup &&
@@ -4468,7 +5149,7 @@ function driveTraffic(driver: Driver): void {
   steerLane(driver, lane);
 
   // Keep a gap to whatever is ahead in the lane (cars, wrecks, the patrol). A fugitive floors it.
-  const pace = fleeing ? (driver.street ? 1.1 : 1.45) : 1;
+  const pace = fleeing ? (driver.street || driver.gang ? 1.1 : 1.45) : 1;
   // Let go after a stop: it waits 2 s, and until whoever stood at the window (the officer,
   // the partner) has stepped clear, or it pulls out over them.
   if (stop?.phase === 'leaving' && stop.timer < 2.5) {
@@ -4539,19 +5220,33 @@ function driveTraffic(driver: Driver): void {
   }
   // People on the road: stop short of them.
   for (const person of [onFoot, ...walkers, ...cows]) {
-    if (!person || person.down) continue;
+    if (!person || person.down || driver.gang) continue;
     const at = track.locate(person.x, person.z, index);
     const gap = driver.direction * track.between(index, at.index) - v.halfLength;
     if (gap < -1 || gap > 60) continue;
     // In the lane now, or walking into it: a driver sees them coming.
     const soon = track.locate(person.x + person.vx * 2, person.z + person.vz * 2, at.index).lateral;
     // (Help at a crash drives by the officers working there, only just clear of them.)
-    const room = aftermath.running && helping(driver) ? v.halfWidth + 0.45 : 2.6;
+    const amongThem = aftermath.running && helping(driver);
+    const room = amongThem ? v.halfWidth + 0.45 : 2.6;
+    // Slowly past them: at speed it knocked down officers crossing with the cones.
+    const berth = v.halfWidth + (Math.hypot(person.vx, person.vz) > 0.3 ? 3 : 1.2);
+    if (amongThem && gap < 30 && lane > Math.min(at.lateral, soon) - berth && lane < Math.max(at.lateral, soon) + berth) want = Math.min(want, Math.sqrt(9 + 2 * 4 * Math.max(0, gap - 4)));
     if (lane < Math.min(at.lateral, soon) - room || lane > Math.max(at.lateral, soon) + room) continue;
     // Stop 5 m short, braking at about 5 m/s².
     want = Math.min(want, Math.sqrt(2 * 5 * Math.max(0, gap - 5)));
   }
+  // Among the wrecks help picks its way: at speed it ran into them, and made one more.
+  if (aftermath.running && helping(driver))
+    for (const other of level(v)) {
+      if (!other.wrecked || other.speed > 3 || Math.abs(other.lateral - v.lateral) > 9) continue;
+      const gap = driver.direction * track.between(index, other.trackIndex) - v.halfLength - other.halfLength;
+      if (gap > -2 && gap < 45) want = Math.min(want, Math.sqrt(5 * 5 + 2 * 3 * Math.max(0, gap - 10)));
+    }
   if (yielding) want = Math.min(want, driver.cruise * 0.45);
+  // Out from behind what they robbed before flooring it.
+  if (driver.gang && Math.abs(v.lateral - lane) > 1.1 && Math.abs(v.lateral) > edge) want = Math.min(want, 6);
+  if (heist && !driver.gang && !helping(driver)) want = Math.min(want, gunfireLimit(driver));
   if (passing) want = Math.min(want, passing.pace);
   want = Math.min(want, checkpointLimit(driver), around.limit, junctionLimit(driver));
   // The ambulance stops beside its casualty, and waits there for the medics.
@@ -4562,6 +5257,10 @@ function driveTraffic(driver: Driver): void {
     // to have room to pull over.
     const ahead = towOnShoulder ? 18 : 9;
     want = Math.min(want, Math.max(towGap > -6 ? 2.5 : 0, Math.sqrt(2 * 2.5 * Math.max(0, towGap + ahead))));
+    // With no way past it, it stops short and winches from there: it used to push the wreck down the road.
+    const front = towGap - v.halfLength - towTarget.halfLength;
+    const inWay = (at: number): boolean => Math.abs(towTarget.lateral - at) < halfSpan(towTarget) + v.halfWidth;
+    if (front > -2 && inWay(lane) && inWay(v.lateral)) want = Math.min(want, Math.sqrt(2 * 3 * Math.max(0, front - 2)));
   }
   else if (driver.rescue?.target || driver.backup?.phase === 'coming') want = Math.min(want, Math.sqrt(2 * 3.5 * Math.max(0, rescueGap - 4)));
   // Slow for the bend ahead: the speed a tyre can hold on its radius, with a margin.
@@ -4583,14 +5282,14 @@ function driveTraffic(driver: Driver): void {
     const loose = layout.kind(index + driver.direction * from) === 'dirt' ? SURFACE_GRIP.dirt : 1;
     // A banked bend holds a faster car.
     const bank = Math.abs(track.relief.bank(index + (driver.direction * (from + to)) / 2));
-    const safe = Math.sqrt((lean * v.spec.grip * Vehicle.weather * loose + bank) * 9.81 * radius);
+    const safe = Math.sqrt((lean * v.spec.grip * Vehicle.weather * loose + bank) * 9.81 * radius) * (driver.skill?.bend ?? 1) * (driver.racer && v.ride ? 0.9 : 1);
     // Further bends allow time to brake: about 3.5 m/s² of deceleration (2.5 on a motorcycle,
     // which locks and slides its rear when braked hard in a bend).
     const decel = v.ride ? 2.5 : 3.5;
     want = Math.min(want, Math.sqrt(safe * safe + 2 * decel * from));
   }
   v.reversing = false;
-  v.throttle = Math.max(0, Math.min(1, (want - speed) * 0.3));
+  v.throttle = Math.max(0, Math.min(driver.skill?.power ?? 1, (want - speed) * 0.3));
   // Right behind what it goes round: a short look turns the wheel hard out; pressed to it, back off.
   if (passing?.tight) steerTo(v, track.offset(index + driver.direction * 4, passing.lane), 4);
   if (passing?.back) {
@@ -4603,7 +5302,9 @@ function driveTraffic(driver: Driver): void {
   // A driver brakes less hard while the wheel is turned, as anyone does in a bend.
   const moto = v.ride !== null;
   const braking = Math.abs(v.steer) > 0.05 ? (moto ? 0.35 : 0.6) : moto ? 0.6 : 1;
-  v.brake = Math.max(0, Math.min(braking, (speed - want) * 0.35));
+  // Racing, gently while it is still crossing over or sliding.
+  const loose = driver.racer && speed > 20 && (Math.abs(lane - v.lateral) > 0.6 || Math.abs(v.slipAngleRear) > 0.035);
+  v.brake = Math.max(0, Math.min(driver.racer && moto && speed > 28 ? 0.2 : loose ? Math.min(braking, speed - want > 12 ? 0.55 : 0.3) : braking, (speed - want) * 0.35));
 }
 
 // --- junctions: which way to go, and giving way
@@ -4912,6 +5613,28 @@ function signalTraffic(driver: Driver): { brake: boolean; indicator: Indicator }
   return { brake: clockTime < state.brakeUntil, indicator: clockTime < state.until ? state.side : null };
 }
 
+/** Off the road, in the grounds of the post. */
+function inPostYard(v: Vehicle): boolean {
+  if (Math.hypot(v.x - base.centre.x, v.z - base.centre.z) > 60) return false;
+  const place = track.locate(v.x, v.z, v.trackIndex);
+  return Math.abs(place.lateral) - layout.edge(place.index, place.lateral) > 5;
+}
+
+/** Somebody at the wheel (owner, 22/12: a parked or wrecked car had its lights on). */
+function manned(v: Vehicle, driver: Driver | undefined): boolean {
+  if (v.wrecked) return false;
+  // A patrol parked at an accident lights the scene (owner, 22/12).
+  if (driver) return driver.aboard;
+  // Left with the engine on by the roadside, the patrol keeps its lights; in the post's yard it does not.
+  if (v === player) return playerAboard && (!onFoot || (player.running && !inPostYard(player)));
+  return !parked.includes(v) && v.ignition;
+}
+
+/** The player's headlamps, on or off. */
+function playerLit(): boolean {
+  return (playerLamps ?? sky.lampsOn) && manned(player, undefined);
+}
+
 function vehicleLights(): void {
   cancelIndicator();
   const blink = clockTime % 0.7 < 0.38;
@@ -4927,10 +5650,11 @@ function vehicleLights(): void {
     const driver = drivers.get(v);
     const mine = v === player;
     const driving = mine && playerAboard && !onFoot && !v.wrecked;
-    const { brake, indicator } = driver ? signalTraffic(driver) : { brake: driving && v.brake > 0, indicator: mine ? playerIndicator : null };
+    const { brake: pressed, indicator } = driver ? signalTraffic(driver) : { brake: driving && v.brake > 0, indicator: mine ? playerIndicator : null };
     const signals: Signals = {
-      on: mine ? (playerLamps ?? sky.lampsOn) : sky.lampsOn && !(v.wrecked && !v.running) && !(driver && driver === smuggler && !driver.stop),
-      brake,
+      on: mine ? playerLit() : sky.lampsOn && manned(v, driver) && !(driver && driver === smuggler && !driver.stop),
+      // Nobody inside, nobody on the pedal.
+      brake: pressed && (mine || (manned(v, driver) && !(driver?.scene && aftermath.left(driver)))),
       reverse: v.reversing && (driver ? driver.aboard : driving),
       left: blink && (indicator === 'left' || indicator === 'hazard'),
       right: blink && (indicator === 'right' || indicator === 'hazard'),
@@ -4946,7 +5670,7 @@ function vehicleLights(): void {
     sky.darkness,
   );
   const headlamps = player.model.lights.filter((lamp) => lamp.userData.lamp === 'head' && !lamp.userData.broken).length;
-  headlight.intensity = (playerLamps ?? sky.lampsOn) && !player.rolledOver ? 16 * sky.darkness * Math.min(1, headlamps / 2) + 4 * sky.wet : 0;
+  headlight.intensity = playerLit() && !player.rolledOver ? 16 * sky.darkness * Math.min(1, headlamps / 2) + 4 * sky.wet : 0;
   aimSearchlight();
   hintKey();
   tendStaff();
@@ -5019,7 +5743,7 @@ function enforce(driver: Driver, hold: boolean, arrest: boolean): void {
   v.brake = 1;
   tally.held += 1;
   const door = doorOf(v);
-  const walker = new Walker(door.x, door.z, v.heading + Math.PI / 2, SHIRTS[walkers.length % SHIRTS.length] ?? '#f2d24a');
+  const walker = new Walker(door.x, door.z, v.heading + Math.PI / 2, atTheWheel(v, driver).shirt, atTheWheel(v, driver));
   walkers.push(walker);
   scene.add(walker.figure, walker.shadow);
   if (arrest) {
@@ -5050,6 +5774,7 @@ function escortPrisoners(): void {
     const far = Math.hypot(walker.x - door.x, walker.z - door.z);
     if (far > 1.2 && far < 80 && !walker.down) return true;
     if (!walker.down) {
+      insideOf(car, driverOf(car))?.board({ shirt: shirtOf(walker.figure), seed: walker.figure.userData.seed as string, belt: false });
       walker.figure.removeFromParent();
       walker.shadow.removeFromParent();
       walkers = walkers.filter((w) => w !== walker);
@@ -5075,7 +5800,7 @@ function stopCandidate(only?: Driver): Driver | null {
   for (const driver of traffic) {
     if (only && driver !== only) continue;
     const v = driver.vehicle;
-    if (!driver.aboard || v.wrecked || driver.waiting || driver.rescue || driver.backup || driver.patrol) continue;
+    if (!driver.aboard || v.wrecked || driver.waiting || driver.rescue || driver.backup || driver.patrol || driver.gang) continue;
     if (driver.stop && driver.stop.phase !== 'fleeing' && driver.stop.phase !== 'leaving') continue;
     if (onFoot) {
       const dx = onFoot.x - v.x;
@@ -5108,8 +5833,27 @@ function stopCandidate(only?: Driver): Driver | null {
   return best;
 }
 
+/** On foot: the vehicle nearest to the middle of the view, within 70 m. */
+function driverAhead(): Driver | null {
+  const [dx, dz] = [Math.sin(view.heading), Math.cos(view.heading)];
+  let best: Driver | null = null;
+  let least = 0.16;
+  for (const driver of traffic) {
+    const [x, z] = [driver.vehicle.x - onFoot!.x, driver.vehicle.z - onFoot!.z];
+    const far = Math.hypot(x, z);
+    if (far > 70 || x * dx + z * dz <= 0) continue;
+    // Its own length counts: a near one fills the view.
+    const off = Math.max(0, Math.abs(x * dz - z * dx) - driver.vehicle.halfLength) / far;
+    if (off >= least) continue;
+    least = off;
+    best = driver;
+  }
+  return best;
+}
+
 /** The vehicle under the mouse (within 6 m of the point on the ground), if any. */
 function driverUnderCursor(): Driver | null {
+  if (behindOfficer()) return driverAhead();
   const ground = view.groundUnderCursor();
   if (!ground) return null;
   let best: Driver | null = null;
@@ -5186,11 +5930,19 @@ function approach(): void {
       note('Auto com erro: a multa vai ser anulada e o chefe não vai gostar.');
     } else if (result === 'blind') {
       tally.blind += 1;
+      sway(me, WEIGHT.blind);
       note(`Liberado. Passou batido: ${stop.papers.issues.length} ${stop.papers.issues.length === 1 ? 'irregularidade' : 'irregularidades'}.`);
     } else if (result === 'bribe') {
       tally.bribes += 1;
-      note('Cafezinho aceito. Ninguém viu.');
-    } else
+      sway(me, WEIGHT.bribe);
+      // The smuggler's envelope comes with his case (smugglerStopped).
+      if (driver !== smuggler) {
+        const amount = cafezinho(stop.papers.issues.length, ['truck', 'bus'].includes(driver.vehicle.model.kind));
+        pocketCash(me, amount, 'bribe');
+        note(`Cafezinho aceito: Cr$ ${amount} mil no seu bolso. Ninguém viu... será?`);
+      }
+    } else {
+      if (verdict.kind === 'ticket') sway(me, (arrest ? WEIGHT.arrest : WEIGHT.ticket) + (stop.papers.bribe ? WEIGHT.refused : 0));
       note(
         verdict.kind !== 'ticket'
           ? 'Tudo em ordem. Liberado.'
@@ -5202,6 +5954,7 @@ function approach(): void {
               ? 'Auto correto. Veículo retido: chame o guincho pelo rádio.'
               : 'Auto correto. Segue viagem autuado.',
       );
+    }
     stop.phase = 'leaving';
     stop.timer = 0;
     if (driver) enforce(driver, hold, arrest);
@@ -5215,7 +5968,7 @@ function approach(): void {
 function blitz(): void {
   for (const driver of traffic) {
     const stop = driver.stop;
-    if (stop?.phase !== 'fleeing') continue;
+    if (stop?.phase !== 'fleeing' || driver.gang) continue;
     const v = driver.vehicle;
     if (v.wrecked || !driver.aboard) {
       // Caught by the crash: now it is a stop like any other, if the driver is still there.
@@ -5390,6 +6143,10 @@ function toggleCheckpoint(): void {
     return;
   }
   if (car.ride) return callBackup('blitz', car);
+  if (insideOf(car, driverOf(car))?.sitters.some((one) => one.who.seat === 1 && (one.hurt || !one.inside))) {
+    note('Central: seu parceiro está ferido, sem blitz por agora.', true);
+    return;
+  }
   const at = track.locate(car.x, car.z, car.trackIndex);
   // The patrol's lane; its traffic runs in the direction of its sign.
   const direction: 1 | -1 = at.lateral >= 0 ? 1 : -1;
@@ -5414,7 +6171,7 @@ function toggleCheckpoint(): void {
     signs.push(sign);
   }
   const door = passengerDoor(car);
-  const partner = new Walker(door.x, door.z, car.heading - Math.PI / 2, UNIFORM);
+  const partner = new Walker(door.x, door.z, car.heading - Math.PI / 2, UNIFORM, { seed: insideOf(car, driverOf(car))?.sitters.find((one) => one.who.seat === 1)?.who.seed });
   const post = track.offset(index, -direction * (layout.edge(index, -direction) + 3.6));
   // Round the back of the patrol first, then across.
   partner.target = behindPatrol();
@@ -5625,6 +6382,7 @@ function planClosure(index: number, lateral: number, direction: 1 | -1, size = {
  * and the tow truck go straight in. On the radio again, the lane opens.
  */
 function toggleClosure(): void {
+  if (aftermath.running && closure) return void note('Central: as viaturas no local já interditaram a pista.', true);
   if (closure) {
     for (const cone of closure.cones) {
       debris.remove(cone);
@@ -5770,7 +6528,7 @@ function carrier(): Vehicle {
 /** Metres along the road to where it stops: short of the spot, to leave the motorcycle room. */
 function backupGap(driver: Driver, job: Backup): number {
   const at = track.locate(job.x, job.z, driver.vehicle.trackIndex);
-  return driver.direction * track.between(driver.vehicle.trackIndex, at.index) - 9;
+  return driver.direction * track.between(driver.vehicle.trackIndex, at.index) - (job.jobs.has('gunfight') ? 36 : 9);
 }
 
 function callBackup(what: BackupJob, spot: { x: number; z: number }): void {
@@ -5784,13 +6542,14 @@ function callBackup(what: BackupJob, spot: { x: number; z: number }): void {
   removeBackup();
   const at = track.locate(spot.x, spot.z, player.trackIndex);
   const { direction, start } = comeFrom(at);
-  const vehicle = new Vehicle(patrolModel(), PATROL_UTILITY);
+  const vehicle = new Vehicle(patrolModel(what === 'gunfight' && support ? support.patrol.officer.unit : '04'), PATROL_UTILITY);
   scene.add(vehicle.model.root);
   const place = track.offset(start, layout.home(start, direction));
   vehicle.place(place.x, place.z, track.heading(start) + (direction < 0 ? Math.PI : 0), 18);
   vehicle.trackIndex = start;
   backup = { vehicle, direction, cruise: 26, aboard: true, still: 0, waiting: false, backup: { phase: 'coming', x: spot.x, z: spot.z, jobs: new Set([what]), timer: 0 } };
   traffic.push(backup);
+  if (what === 'gunfight') return;
   const why = { blitz: 'moto não leva cone', closure: 'moto não leva cone', prisoner: 'moto não leva preso' }[what];
   note(`Central: ${why}. Viatura de apoio a caminho, ${radioPlace(at.index)}.`, true);
 }
@@ -5840,11 +6599,714 @@ function backupTick(dt: number): void {
     if (!closure) toggleClosure();
   }
   job.jobs.delete('prisoner');
-  job.timer = checkpoint || closure || prisoners.length ? 0 : job.timer + dt;
+  if (job.jobs.delete('gunfight')) supportArrives(v);
+  job.timer = checkpoint || closure || prisoners.length || heist || support?.man ? 0 : job.timer + dt;
   if (job.timer > 3) {
     job.phase = 'leaving';
     note('Viatura de apoio: serviço feito, voltando à ronda.', true);
   }
+}
+
+// --- the robberies (owner, 21/12 and 22/12): an armoured truck, a cargo, and bandits who shoot back.
+// The people and the shots are in game/gunfight.ts, the robbery itself in game/heist.ts.
+
+/** Shot, not run over: for the status line. */
+let shotDown = false;
+/** Metres to put the cuffs on. */
+const CUFF = 2.2;
+
+const gunfight: Gunfight = new Gunfight({
+  player: () => {
+    if (onFoot) return onFoot.down ? null : onFoot;
+    return playerAboard ? player : null;
+  },
+  covers: (x, z, reach) => allVehicles().filter((v) => v.speed < 0.5 && !v.rolledOver && Math.hypot(v.x - x, v.z - z) < reach),
+  round: roundCars,
+  add: (walker) => {
+    walkers.push(walker);
+    scene.add(walker.figure, walker.shadow);
+  },
+  remove: dropMedic,
+  shoot: (from, angle, weapon, side, first) => shotBy(from, angle, weapon, { side }, first),
+  fell: ({ walker, side }) => {
+    if (side === 'police') {
+      victims += 1;
+      note(support?.man?.walker === walker ? `Central: policial ferido! ${callSign(support.patrol.officer)} caiu, chame a ambulância!` : 'O vigilante caiu! Chame a ambulância.', support?.man?.walker === walker);
+    } else note('Bandido caído.');
+    // Run over, the body is already on its way.
+    if (walker.down) return;
+    walker.down = true;
+    walker.shadow.removeFromParent();
+    casualties.add(debris.launch(walker.figure, new THREE.Vector3((Math.random() - 0.5) * 1.5, 1.2, (Math.random() - 0.5) * 1.5), 0.32, 70, true), 6, shirtOf(walker.figure), true);
+  },
+  gaveUp: () => note('Um deles largou a arma! Chegue perto e aperte E para algemar.'),
+});
+
+/** A shot by anyone but the player. */
+function shotBy(from: { x: number; y: number; z: number }, angle: number, weapon: WeaponKind, by: Shooter, first = true): void {
+  const spec = WEAPONS[weapon];
+  if (first) {
+    audio?.gunshot(heard(), from.x, from.z, spec.loud, spec.pitch);
+    effects.puff('spark', from.x, from.y, from.z, 0, 0, 1.4);
+  }
+  const [dx, dz] = [Math.sin(angle), Math.cos(angle)];
+  const hit = castShot(from, dx, dz, spec.range + 4, by, true);
+  const end = { x: from.x + dx * hit.reach, z: from.z + dz * hit.reach };
+  trace(from, end);
+  if (hit.solid) chip(end.x, from.y, end.z, dx, dz);
+  if (hit.vehicle && hit.local) {
+    // Tyres and glass now and then: a car that hides somebody is not in ribbons in ten seconds.
+    if (Math.random() < 0.2) shotAt(hit.vehicle, hit.local, end);
+    else effects.puff('spark', end.x, 0.8, end.z);
+    // Through the door.
+    if (hit.vehicle === player && !onFoot && playerAboard && by.side === 'bandit' && Math.random() < 0.2) strikeOfficer(weapon);
+  }
+  const foe = hit.person && hit.person !== onFoot ? gunfight.of(hit.person) : null;
+  if (foe) gunfight.struck(foe, weapon);
+  else if (hit.person && hit.person === onFoot) strikeOfficer(weapon);
+}
+
+/** The player is hit. The vest is what makes the difference (owner, 21/12). */
+function strikeOfficer(weapon: WeaponKind): void {
+  if (me.hurt >= 1) return;
+  const { harm, stopped } = wound(weapon, me.kit.vest);
+  me.hurt = Math.min(1, me.hurt + harm * 0.6);
+  view.shake(stopped ? 0.35 : 0.7);
+  if (me.hurt >= 1) return officerShot();
+  note(stopped ? 'O colete segurou o tiro!' : me.hurt > 0.6 ? 'Você está muito ferido! Saia da linha de tiro.' : 'Você foi atingido! Abaixe-se atrás da viatura (C).');
+}
+
+function officerShot(): void {
+  holster();
+  if (!onFoot) {
+    const door = doorOf(player);
+    onFoot = new Walker(door.x, door.z, player.heading + Math.PI / 2, UNIFORM, { seed: `${me.rank} ${me.name}` });
+    onFoot.height = player.height;
+    scene.add(onFoot.figure, onFoot.shadow);
+  }
+  shotDown = true;
+  onFoot.down = true;
+  onFoot.shadow.removeFromParent();
+  casualties.add(debris.launch(onFoot.figure, new THREE.Vector3(0, 1.2, 0), 0.32, 70, true), 8, UNIFORM, true);
+  victims += 1;
+  note(me.kit.vest ? 'Você caiu baleado.' : 'Você caiu baleado. Com o colete (tecla 6, no posto) dá para aguentar mais.');
+}
+
+let heist: Heist | null = null;
+/** One of these a shift, at most. */
+let robbed = false;
+/** Days into the second act before the first one. */
+const HEIST_FROM = 3;
+/** Seconds the ones who gave up have been left alone. */
+let unguarded = 0;
+
+function heistDue(): boolean {
+  if (robbed || act || heist || smuggler || street || switches.has('debug')) return false;
+  return (gameMode === 'livre' || (!!act2 && campaignDay >= act2.start + HEIST_FROM)) && Math.random() < 0.4;
+}
+
+/** What the gang drives was worked on (owner, 21/12): it pulls harder, holds better and lasts. */
+function rigged(spec: VehicleSpec): VehicleSpec {
+  return { ...spec, torque: spec.torque * 1.45, grip: spec.grip + 0.06, brake: spec.brake * 1.2, tough: (spec.tough ?? 1) * 1.35 };
+}
+
+const SHAPES: Record<Shape, { model: () => CarModel; spec: VehicleSpec }> = {
+  // Built from the patrol utility: twice the weight, and as slow to start as to stop.
+  forte: {
+    model: () => buildCar({ kind: 'patrol', color: '#e6b422', armoured: true, number: String(10 + Math.floor(Math.random() * 80)) }),
+    spec: { ...PATROL_UTILITY, mass: 3900, cgHeight: 0.95, torque: 340, brake: 26000, grip: 0.78, tough: 2.6 },
+  },
+  carga: { model: () => buildCar({ kind: 'truck', color: '#2f5d8a' }), spec: TRUCK },
+  saloon: { model: () => buildCar({ kind: 'sedan', color: '#1d2024' }), spec: rigged(SEDAN) },
+  large: { model: () => buildCar({ kind: 'suv', color: '#4a1f1c' }), spec: rigged(SUV) },
+  van: { model: () => buildCar({ kind: 'van', color: '#d8d2c2', accent: '#8a8478' }), spec: rigged(VAN) },
+};
+
+function stageHeist(kind: HeistKind, c: { index: number; side: 1 | -1 }): void {
+  heist = new Heist(kind, c.index, c.side, {
+    track,
+    layout,
+    fight: gunfight,
+    park: (shape, x, z, heading, index, direction) => {
+      // Whatever traffic happens to be there makes room, out of sight.
+      for (const other of [...traffic]) if (!other.waiting && !other.call && !other.patrol && !helping(other) && Math.hypot(other.vehicle.x - x, other.vehicle.z - z) < 14) retire(other);
+      const { model, spec } = SHAPES[shape];
+      const vehicle = new Vehicle(model(), spec);
+      scene.add(vehicle.model.root);
+      vehicle.place(x, z, heading, 0);
+      vehicle.trackIndex = index;
+      const driver: Driver = { vehicle, direction, cruise: 17, aboard: false, still: 0, waiting: false, held: true, call: true, gang: 'parked', road: track.strand(index).first, wear: 0 };
+      traffic.push(driver);
+      return driver;
+    },
+    drive: (unit, honest) => {
+      const driver = unit as Driver;
+      driver.aboard = true;
+      driver.held = false;
+      driver.vehicle.ignition = true;
+      driver.gang = honest ? undefined : 'fleeing';
+      driver.call = !honest;
+      driver.cruise = honest ? 17 : 36;
+      driver.stop = honest ? undefined : { phase: 'fleeing', timer: 0, papers: makePapers(driver.vehicle.model.kind), checked: true };
+    },
+    abandon: (unit) => {
+      const driver = unit as Driver;
+      Object.assign(driver, { aboard: false, held: true, gang: undefined, call: false, stop: undefined });
+    },
+    drop: (unit) => {
+      unit.vehicle.model.root.removeFromParent();
+      traffic = traffic.filter((driver) => driver !== unit);
+    },
+    lost: (unit) => !traffic.includes(unit as Driver) || (unit as Driver).waiting,
+    victim: (x, z, shirt) => {
+      const figure = buildFigure(shirt);
+      figure.position.set(x, 0.4, z);
+      victims += 1;
+      return casualties.add(debris.launch(figure, new THREE.Vector3(0, 0.5, 0), 0.32, 70, true), 10, shirt, true);
+    },
+    player: () => (onFoot ? onFoot : { x: player.x, z: player.z, down: !playerAboard }),
+    dark: () => sky.darkness > 0.5,
+    shootFrom: (unit, weapon) => {
+      const v = unit.vehicle;
+      const here = onFoot ?? player;
+      const [sin, cos] = [Math.sin(v.heading), Math.cos(v.heading)];
+      const from = { x: v.x + cos * (v.halfWidth + 0.2) - sin * 0.5, y: 1.15, z: v.z - sin * (v.halfWidth + 0.2) - cos * 0.5 };
+      shotBy(from, Math.atan2(here.x - from.x, here.z - from.z) + (Math.random() + Math.random() - 1) * 0.09, weapon, { side: 'bandit', inside: v });
+    },
+    arrest: ({ walker }) => {
+      prisoners.push(walker);
+      tally.arrests += 1;
+    },
+    // Nobody on their tail, they only hurry: whoever lost sight of them can catch up.
+    pace: (unit, flat) => ((unit as Driver).cruise = flat ? 36 : 23),
+    intercept: () => !!heist?.cars.some((car) => car.phase === 'caught'),
+    addWalker: (walker) => {
+      walkers.push(walker);
+      scene.add(walker.figure, walker.shadow);
+    },
+    removeWalker: dropMedic,
+    note,
+  });
+  unguarded = 0;
+}
+
+/** Nobody drives into a gunfight: whoever still can stops well short of it; caught in it, they get out. */
+function gunfireLimit(driver: Driver): number {
+  if (!heist || (heist.phase !== 'shooting' && heist.phase !== 'running')) return Infinity;
+  const gap = driver.direction * track.between(driver.vehicle.trackIndex, heist.index) - 95;
+  return gap < -25 || gap > 120 ? Infinity : Math.sqrt(2 * 4 * Math.max(0, gap));
+}
+
+/** E beside one that gave up. */
+function cuff(): boolean {
+  const man = onFoot && !onFoot.down ? heist?.surrendered(onFoot.x, onFoot.z, CUFF) : null;
+  if (!man || !heist) return false;
+  heist.arrested(man);
+  note(player.ride ? 'Algemado. A viatura de apoio vem buscar.' : 'Algemado. Ele vai para a viatura.');
+  return true;
+}
+
+/** The free patrol nearest the robbery backs the player up: the real officer, with what they carry. */
+let support: { patrol: Patrol; man: Fighter | null; called: boolean; back: number } | null = null;
+
+function askSupport(c: Call): void {
+  const patrol = dispatch(c);
+  if (!patrol) return note('Central: nenhuma viatura livre para apoio. Você está sozinho, cuidado.', true);
+  // On this until it is over: not a call of its own.
+  patrol.job!.work = Infinity;
+  support = { patrol, man: null, called: false, back: 0 };
+  const { kit } = patrol.officer;
+  note(`Central: ${callSign(patrol.officer)} vai de apoio${kit.vest ? ', de colete' : ''}. Chega logo depois de você.`, true);
+}
+
+/** Out of the car, gun in hand. */
+function supportArrives(v: Vehicle): void {
+  if (!support || support.man) return;
+  const { officer } = support.patrol;
+  const door = doorOf(v);
+  const walker = new Walker(door.x, door.z, v.heading, UNIFORM, { seed: `${officer.rank} ${officer.name}` });
+  wearKit(walker.figure, officer.kit, officer.kit.long);
+  support.man = gunfight.join(walker, 'police', officer.kit.long ?? 'revolver', { vest: officer.kit.vest, aim: officer.skills.pontaria / 10 });
+  note(`${callSign(officer)}: cheguei! Dando cobertura.`, true);
+}
+
+function supportTick(dt: number): void {
+  if (!support) return;
+  const { man, patrol } = support;
+  if (heist && !support.called && heist.phase === 'shooting') {
+    support.back += dt;
+    if (support.back > 10) {
+      support.called = true;
+      support.back = 0;
+      const v = heist.place;
+      callBackup('gunfight', v);
+    }
+  }
+  if (man?.state === 'down') {
+    patrol.out = true;
+    patrol.officer.hurt = 1;
+    support.man = null;
+  }
+  if (heist) {
+    if (!support.man) return;
+    // Cuffs whoever gave up once the shooting is over.
+    const { walker } = support.man;
+    const given = heist.phase === 'mopping' ? heist.surrendered(walker.x, walker.z, 90) : null;
+    if (given) {
+      gunfight.run(support.man, given.walker);
+      if (Math.hypot(given.walker.x - walker.x, given.walker.z - walker.z) < 1.7) heist.arrested(given);
+    } else if (heist.phase === 'shooting') gunfight.alert(support.man);
+    return;
+  }
+  // Over: back to the car, and to the round.
+  const car = backup?.vehicle;
+  support.back += dt;
+  if (support.man && car && support.back < 25) {
+    const door = doorOf(car);
+    gunfight.run(support.man, door);
+    if (Math.hypot(door.x - support.man.walker.x, door.z - support.man.walker.z) > 1.2) return;
+  }
+  if (support.man) gunfight.leave(support.man);
+  patrol.job = null;
+  support = null;
+}
+
+/** The Central's call while it is a robbery. */
+function heistCall(c: Call, distance: number): void {
+  if (heist?.kind === 'banco') {
+    c.phase = 'there';
+    return;
+  }
+  if (!heist) {
+    // Too long on the way: they had all the time they needed.
+    if (c.phase === 'going' && clockTime - c.since > 420) {
+      calls.refused += 1;
+      reputation.superintendencia = Math.max(0, reputation.superintendencia - 4);
+      if (support) support.back = 25;
+      call = null;
+      callTimer = 120;
+      note('Central: tarde demais, os bandidos já foram embora.', true);
+    }
+    return;
+  }
+  if (c.phase === 'going' && distance < 110) {
+    c.phase = 'there';
+    calls.arrival = clockTime - c.since;
+  }
+}
+
+function heistTick(dt: number): void {
+  hover(dt);
+  if (heist) {
+    heist.update(dt);
+    const here = onFoot ?? player;
+    const helper = support?.man?.walker;
+    const alone = (onFoot?.down || heist.gap(here.x, here.z) > 200) && !(helper && heist.gap(helper.x, helper.z) < 120);
+    unguarded = heist.idle && alone ? unguarded + dt : 0;
+    if (unguarded > 25) heist.slip();
+    if (heist.phase === 'over') heistOver(heist);
+    else if (call?.kind === 'banco') follow(call, heist);
+  }
+  supportTick(dt);
+}
+
+function heistOver(done: Heist): void {
+  heist = null;
+  gunfight.tidy();
+  if (support) support.back = 0;
+  const { outcome, kind } = done;
+  if (!outcome) return;
+  const { gang, taken, away, lost } = outcome;
+  const all = away === 0;
+  const bounty = Math.round(BOUNTY[kind] * (1 - lost) + taken * (kind === 'carga' ? 20 : 30));
+  base.budget += bounty;
+  const weight = all ? (kind === 'banco' ? 8 : 6) : taken ? 2 : -4;
+  reputation.superintendencia = Math.max(0, Math.min(100, reputation.superintendencia + weight));
+  reputation.populacao = Math.max(0, Math.min(100, reputation.populacao + Math.round(weight * 0.7)));
+  calls.done += 1;
+  me.closed += 1;
+  if (kind === 'banco') {
+    if (taken && gameMode !== 'livre') sway(me, WEIGHT.chase);
+  } else if (taken) me.conduct = Math.min(1, me.conduct + 0.02);
+  fileReport(kind, done.index, me, done.casualty?.state === 'dead' ? 'obito' : done.casualty ? 'ferido' : 'nenhuma');
+  const saved = { forte: 'o malote salvo', carga: 'a carga salva', banco: 'o dinheiro do banco de volta' }[kind];
+  const gone = { forte: 'o malote', carga: 'a carga', banco: 'o dinheiro do banco' }[kind];
+  (taken ? closeCall : dropCall)(
+    all
+      ? `Central: quadrilha inteira fora de ação, ${taken} de ${gang}, e ${saved}. Verba: +Cr$ ${bounty} mil.`
+      : taken
+        ? `Central: assalto encerrado, ${taken} de ${gang} pegos e ${away} ${away > 1 ? 'fugiram' : 'fugiu'}. Verba: +Cr$ ${bounty} mil.`
+        : `Central: os bandidos fugiram com ${gone}. Fica o registro.`,
+  );
+}
+
+/** Closed with nothing to show for it: no pay. */
+function dropCall(text: string): void {
+  call = null;
+  callTimer = 120 + Math.random() * 90;
+  note(text, true);
+}
+
+/** The officer went down and nobody was left to stop them. */
+function heistLost(): void {
+  reputation.superintendencia = Math.max(0, reputation.superintendencia - 4);
+  reputation.populacao = Math.max(0, reputation.populacao - 3);
+  calls.refused += 1;
+  clearHeist();
+  dropCall('Central: os bandidos fugiram. Socorro a caminho, aguente firme!');
+}
+
+/** Everything about it off the map: the scene starts over. */
+function clearHeist(): void {
+  heist?.clear();
+  heist = null;
+  if (helicopter) helicopter.leaving = true;
+  if (support?.man) gunfight.leave(support.man);
+  if (support) support.patrol.job = null;
+  support = null;
+  gunfight.clear();
+}
+
+function heistLine(): string {
+  const parts: string[] = [];
+  if (getaway) parts.push(getaway.line);
+  if (heist?.line && (heist.urgent || heist.phase === 'mopping' || call?.phase === 'there')) parts.push(heist.line);
+  if (me.hurt > 0.02 && me.hurt < 1) parts.push(`FERIDO ${Math.round(me.hurt * 100)}%`);
+  return parts.length ? `  <span class="warn">${parts.join(' · ')}</span>` : '';
+}
+
+// --- the special jobs (owner, 22/12): the good officer's come by radio, the bad one's by the pay
+// phone of a petrol station; refusing is always possible
+
+const BOUNTY: Record<HeistKind, number> = { forte: 150, carga: 80, banco: 180 };
+/** Days between two of them; the second act's first days have none; and how long nobody rings after three refusals. */
+const JOB_EVERY = 3;
+const JOB_FROM = 3;
+const JOB_SULK = 6;
+/** Seconds on the line before the voice hangs up, and how near the phone one has to be, m. */
+const ON_LINE = 25;
+const PHONE_REACH = 2.4;
+/** Cr$ mil for a getaway. */
+const FEE = { from: 90, more: 50 };
+
+let getaway: Getaway | null = null;
+let helicopter: Helicopter | null = null;
+const payPhones = phones(track);
+/** `day`: of the last one; `no`: refusals in a row; `offer`: seconds left to answer; `lent`: the prepared car. */
+const jobs: { day: number; no: number; offer: number; lent: Vehicle | null } = { day: -9, no: 0, offer: 0, lent: null };
+
+/** May this officer be given one now? In free play always, whoever he is. */
+function jobOpen(kind: 'chase' | 'getaway'): boolean {
+  if (racha || act || heist || getaway || smuggler || street || aftermath.running) return false;
+  if (gameMode === 'livre') return true;
+  if (!act2 || campaignDay < act2.start + JOB_FROM || campaignDay - jobs.day < (kind === 'getaway' && jobs.no >= 3 ? JOB_SULK : JOB_EVERY)) return false;
+  return kind === 'chase' ? me.conduct >= TRUSTED.chase : me.conduct <= TRUSTED.getaway;
+}
+
+function chaseDue(): boolean {
+  return !switches.has('debug') && jobOpen('chase') && Math.random() < (gameMode === 'livre' ? 0.15 : 0.5);
+}
+
+/** The bad officer knows which phone rings. */
+function phoneKnown(): boolean {
+  return !act && !racha && (gameMode === 'livre' || me.conduct <= TRUSTED.phone);
+}
+
+/** A stretch of road by a town: of some tries, the one nearest its streets. */
+function townSite(from: number, to: number): { index: number; name: string } | null {
+  let best: { index: number; name: string; gap: number } | null = null;
+  for (let n = 0; n < 14; n += 1) {
+    const index = callSite(from, to);
+    if (index === null) break;
+    // A run needs a road to run on.
+    if (layout.kind(index) === 'vicinal') continue;
+    for (const town of TOWNS) {
+      const at = toWorld(town.at);
+      const gap = Math.hypot(track.x(index) - at.x, track.z(index) - at.z);
+      if (!best || gap < best.gap) best = { index, name: town.name, gap };
+    }
+  }
+  return best;
+}
+
+/** The phones on the road map, and where the getaway goes. */
+function markJobs(g: CanvasRenderingContext2D): void {
+  const goal = getaway?.goal;
+  const place = (at: { x: number; z: number }): void => {
+    const [x, y] = toMap(at.x, at.z);
+    g.setTransform(mapScale, 0, 0, mapScale, x * mapScale, y * mapScale);
+    g.lineWidth = 1.5;
+    g.strokeStyle = '#ffffff';
+  };
+  if (phoneKnown() && !getaway)
+    for (const phone of payPhones) {
+      place(phone);
+      // The hood on its post.
+      g.fillStyle = '#e8792a';
+      g.beginPath();
+      g.arc(0, -4, 7, Math.PI, 0);
+      g.lineTo(7, 1);
+      g.lineTo(1.5, 1);
+      g.lineTo(1.5, 9);
+      g.lineTo(-1.5, 9);
+      g.lineTo(-1.5, 1);
+      g.lineTo(-7, 1);
+      g.closePath();
+      g.stroke();
+      g.fill();
+    }
+  if (goal) {
+    place(goal);
+    g.fillStyle = '#1d2024';
+    g.beginPath();
+    g.arc(0, 0, 5, 0, Math.PI * 2);
+    g.stroke();
+    g.fill();
+    g.strokeStyle = '#e8792a';
+    g.lineWidth = 2;
+    g.beginPath();
+    g.arc(0, 0, 12 + Math.sin(clockTime * 5) * 2, 0, Math.PI * 2);
+    g.stroke();
+  }
+}
+
+function atPhone(): (typeof payPhones)[number] | null {
+  const m = onFoot;
+  if (!m || m.down || getaway) return null;
+  return payPhones.find((phone) => Math.hypot(phone.x - m.x, phone.z - m.z) < PHONE_REACH) ?? null;
+}
+
+const VOICE: Speaker = { name: 'Voz no telefone', seed: 'Voz no telefone', shirt: '#2b2b2e', radio: false, where: 'TELEFONE' };
+
+/** E at a pay phone: the voice makes its offer; E again takes it. */
+function usePhone(): boolean {
+  const phone = atPhone();
+  if (!phone) return false;
+  if (jobs.offer > 0) {
+    beginGetaway(phone);
+    return true;
+  }
+  if (act) note('O orelhão só dá ocupado.');
+  else if (gameMode !== 'livre' && me.conduct > TRUSTED.phone) note('Ninguém do outro lado. Aqui não falam com polícia direita.');
+  else if (gameMode !== 'livre' && me.conduct > TRUSTED.getaway) talk.say(VOICE, ['Já ouvi falar de você. Ainda é pouco: serviço grande é só para quem é dos nossos.'], true);
+  else if (call?.phase === 'going' || call?.phase === 'there') note('Tem um chamado da Central em andamento. Primeiro ele.');
+  else if (!jobOpen('getaway')) talk.say(VOICE, ['Hoje não tem nada. Passe aqui outro dia.'], true);
+  else {
+    jobs.offer = ON_LINE;
+    talk.say(VOICE, ['Preciso de um motorista. Uns amigos vão sair com pressa, e a PRB vem atrás. Tem um carro preto no pátio, preparado.', 'Pegue os homens, despiste a polícia e traga o carro de volta. Paga bem. Vai?'], true);
+  }
+  return true;
+}
+
+function beginGetaway(phone: (typeof payPhones)[number]): void {
+  jobs.offer = 0;
+  const site = townSite(1200, 3600);
+  if (!site) return note('A linha caiu. Tente de novo.');
+  jobs.day = campaignDay;
+  jobs.no = 0;
+  if (call) passOver();
+  const { index } = site;
+  const side: 1 | -1 = Math.random() < 0.5 ? 1 : -1;
+  const edge = layout.edge(index, side);
+  if (jobs.lent) dropLent();
+  const car = new Vehicle(SHAPES.saloon.model(), SHAPES.saloon.spec);
+  scene.add(car.model.root);
+  car.place(phone.yard.x, phone.yard.z, phone.yard.heading, 0);
+  car.trackIndex = phone.index;
+  car.fuel = car.tank * 0.8;
+  car.brake = car.handbrake = 1;
+  parked.push(car);
+  jobs.lent = car;
+  guide = { route: null, timer: 0, said: new Set() };
+  getaway = new Getaway(
+    car,
+    { x: phone.yard.x, z: phone.yard.z, index: phone.index, side: phone.side },
+    { ...track.offset(index, side * (edge + 1.4)), index, side, out: track.offset(index, side * (edge + 19)) },
+    {
+      driving: () => player === car && playerAboard && !onFoot,
+      fallen: () => fallen(),
+      player: () => onFoot ?? player,
+      patrol: (at, heading, speed) => {
+        if (allVehicles().some((other) => Math.hypot(other.x - at.x, other.z - at.z) < 11)) return null;
+        const vehicle = new Vehicle(patrolModel(`1${1 + Math.floor(Math.random() * 8)}`), { ...PATROL_UTILITY, torque: 345 });
+        scene.add(vehicle.model.root);
+        vehicle.place(at.x, at.z, heading, speed);
+        const { index: near } = track.locate(at.x, at.z, car.trackIndex);
+        vehicle.trackIndex = near;
+        vehicle.ignition = true;
+        const direction: 1 | -1 = Math.cos(heading - track.heading(near)) >= 0 ? 1 : -1;
+        traffic.push({ vehicle, direction, cruise: 44, aboard: true, still: 0, waiting: false, call: true, chase: true, road: track.strand(near).first });
+        return vehicle;
+      },
+      able: (vehicle) => !vehicle.wrecked && traffic.some((driver) => driver.vehicle === vehicle && driver.aboard && !driver.waiting),
+      vehicles: allVehicles,
+      paved: (at) => {
+        const place = track.locate(at.x, at.z, car.trackIndex);
+        return Math.abs(place.lateral) < layout.edge(place.index, place.lateral);
+      },
+      steer: steerTo,
+      add: (walker) => {
+        // Out of the car with them, one seat less taken.
+        const seat = insides.get(car)?.sitters.find((one) => one.shown && one.who.seat > 0);
+        if (seat && Math.hypot(walker.x - car.x, walker.z - car.z) < 6) seat.inside = false;
+        walkers.push(walker);
+        scene.add(walker.figure, walker.shadow);
+      },
+      remove: (walker) => {
+        if (getaway?.phase === 'boarding' && !walker.down && Math.hypot(walker.x - car.x, walker.z - car.z) < 4) {
+          const who = { shirt: shirtOf(walker.figure), seed: walker.figure.userData.seed as string, belt: false };
+          const inside = insideOf(car, undefined);
+          if (!inside?.board(who)) inside?.board(who, false);
+        }
+        dropMedic(walker);
+      },
+      note,
+    },
+  );
+  note('Fechado. O carro preto está no pátio, aí do lado: F para entrar.');
+}
+
+/** An offer still ringing on the radio goes to somebody else. */
+function passOver(): void {
+  if (call) dispatch(call);
+  call = null;
+  callTimer = 120;
+}
+
+/** The nearest patrol after the getaway car, for its siren. */
+function hunterNear(): Vehicle | null {
+  const far = (v: Vehicle): number => Math.hypot(v.x - player.x, v.z - player.z);
+  return getaway?.hunters.filter((one) => !one.vehicle.wrecked).map((one) => one.vehicle).sort((a, b) => far(a) - far(b))[0] ?? null;
+}
+
+/** The prepared car off the map; the player back to the one he came in. */
+function dropLent(): void {
+  const { lent } = jobs;
+  if (!lent) return;
+  if (player === lent) leaveLent();
+  parked = parked.filter((car) => car !== lent);
+  lent.model.root.removeFromParent();
+  jobs.lent = null;
+}
+
+/** His own vehicle is the player's again, wherever it was left; he stands where he is. */
+function leaveLent(): void {
+  const own = parked.find((car) => car.model.kind === 'patrol') ?? parked.find((car) => car !== jobs.lent);
+  if (own) swapCar(own);
+}
+
+function clearGetaway(): void {
+  jobs.offer = 0;
+  if (getaway) {
+    getaway.clear();
+    releaseHunters(getaway);
+    getaway = null;
+  }
+  dropLent();
+}
+
+/** Called off: from here on they are ordinary traffic, gone once out of sight. */
+function releaseHunters(done: Getaway): void {
+  for (const { vehicle } of done.hunters) {
+    const driver = traffic.find((one) => one.vehicle === vehicle);
+    if (!driver) continue;
+    Object.assign(driver, { chase: false, call: false, relief: true, cruise: 20 });
+    vehicle.reversing = false;
+    vehicle.model.beacons.forEach((lamp, n) => (lamp.material as THREE.MeshLambertMaterial).color.set(n ? '#0a1a4a' : '#4a0808'));
+  }
+}
+
+function jobsTick(dt: number): void {
+  if (jobs.offer > 0) {
+    jobs.offer -= dt;
+    if (jobs.offer <= 0 || !atPhone()) {
+      jobs.offer = 0;
+      jobs.no += 1;
+      if (jobs.no >= 3) jobs.day = campaignDay;
+      note(jobs.no >= 3 && gameMode !== 'livre' ? 'Voz: você só enrola. Vamos procurar outro.' : 'Voz: tudo bem, fica para outro. Você não falou comigo.');
+    }
+  }
+  if (!getaway) {
+    // Somebody comes for the car once nobody is looking.
+    if (jobs.lent && player !== jobs.lent && Math.hypot(jobs.lent.x - (onFoot ?? player).x, jobs.lent.z - (onFoot ?? player).z) > 160) dropLent();
+    return;
+  }
+  getaway.update(dt);
+  for (const { vehicle } of getaway.hunters) flashBeacons(vehicle);
+  if (getaway.phase === 'over') getawayOver(getaway);
+}
+
+function getawayOver(done: Getaway): void {
+  const { lent } = jobs;
+  getaway = null;
+  releaseHunters(done);
+  routeBoard.show([]);
+  const broken = !!lent && (lent.wrecked || lent.burning || lent.rolledOver);
+  if (done.ending === 'caught') {
+    dropLent();
+    me.hurt = 0;
+    // Red-handed there is no warning first: prison, and off the team for good (owner, 22/12).
+    if (gameMode !== 'livre') return takeAway(me.name);
+    backOnDuty(false);
+    return note('Você foi pego com a turma no carro. Na campanha, é prisão e fora da equipe para sempre.');
+  }
+  if (done.ending === 'paid') {
+    const pay = Math.round(FEE.from + (Math.random() * FEE.more * done.aboard) / 3);
+    if (gameMode === 'livre') me.dirty += pay;
+    else {
+      pocketCash(me, pay, 'envelope');
+      sway(me, WEIGHT.getaway);
+    }
+    talk.say(VOICE, [`Serviço limpo. Cr$ ${pay} mil no envelope, no seu bolso. Deixe o carro aí e volte para a viatura.`], true);
+  }
+  if (broken || fallen()) {
+    dropLent();
+    backOnDuty(fallen());
+    return note('O carro da turma ficou pelo caminho, e o serviço também. Você está de volta ao posto.');
+  }
+  if (player !== lent) return;
+  getOut();
+  if (onFoot) leaveLent();
+}
+
+/** The route to the leading car, as the helicopter sees it. */
+function follow(c: Call, now: Heist): void {
+  const lead = now.fleeing?.unit;
+  const at = lead?.vehicle ?? now.place;
+  c.x = at.x;
+  c.z = at.z;
+  c.index = at.trackIndex;
+  if (lead) c.side = lead.direction;
+}
+
+/** "Gavião" over whoever runs; home once it is done. */
+function hover(dt: number): void {
+  if (!helicopter) return;
+  if (!heist) helicopter.leaving = true;
+  const over = helicopter.leaving ? null : heist!.fleeing?.unit.vehicle ?? heist!.place;
+  helicopter.update(dt, over, sky.darkness > 0.5);
+  const here = onFoot ?? player;
+  if (helicopter.leaving && Math.hypot(helicopter.x - here.x, helicopter.z - here.z) > 260) {
+    helicopter.remove();
+    helicopter = null;
+  }
+}
+
+/** Tests: the patrol in the yard of the station nearest the post, the officer by its phone. */
+function toPhone(): void {
+  const far = (at: { x: number; z: number }): number => Math.hypot(at.x - base.centre.x, at.z - base.centre.z);
+  const phone = [...payPhones].sort((a, b) => far(a) - far(b))[0]!;
+  const heading = track.heading(phone.index);
+  board();
+  const back = track.offset(phone.index, phone.side * (layout.edge(phone.index, phone.side) + 4));
+  player.place(back.x, back.z, heading + (phone.side < 0 ? Math.PI : 0), 0);
+  player.trackIndex = phone.index;
+  player.brake = player.handbrake = 1;
+  playerAboard = true;
+  getOut();
+  if (onFoot) Object.assign(onFoot, { x: phone.x + (back.x - phone.x) * 0.12, z: phone.z + (back.z - phone.z) * 0.12 });
+  stream.update(player.x, player.z, true);
+  view.settle(player.heading);
 }
 
 // --- the tow truck
@@ -5858,7 +7320,7 @@ function wreckNear(): Driver | null {
   let bestDistance = 250;
   for (const driver of traffic) {
     const v = driver.vehicle;
-    if (driver.waiting || driver.rescue || driver.tow || !(v.wrecked || !driver.aboard)) continue;
+    if (driver.waiting || driver.rescue || driver.tow || driver.gang || !(v.wrecked || !driver.aboard)) continue;
     if (towTruck?.tow?.target === driver) continue;
     const distance = Math.hypot(v.x - here.x, v.z - here.z);
     if (distance < bestDistance) {
@@ -5867,6 +7329,20 @@ function wreckNear(): Driver | null {
     }
   }
   return best;
+}
+
+/** At a crash of several, the first one the truck gets to: the others lie behind it. */
+function firstWreck(): Driver | null {
+  const { site } = aftermath;
+  if (!site) return wreckNear();
+  const { direction } = comeFrom(site);
+  const at = aftermath.centre();
+  const before = (v: Vehicle): number => direction * track.between(v.trackIndex, site.index);
+  const near = (v: Vehicle): boolean => Math.hypot(v.x - at.x, v.z - at.z) < 90;
+  const wrecks = traffic.filter((d) => !d.waiting && !helping(d) && (d.vehicle.wrecked || !d.aboard) && near(d.vehicle)).sort((a, b) => before(b.vehicle) - before(a.vehicle));
+  const first = wrecks[0] ?? null;
+  if (brokenDown() && near(player) && (!first || before(player) > before(first.vehicle))) return ownWreck();
+  return first;
 }
 
 /**
@@ -5886,7 +7362,7 @@ function callTow(): void {
   }
   // Owner, 21/12: with the patrol broken down and the radio still working, the tow comes for it
   // and the officer rides back to the post in the cab.
-  const wreck = brokenDown() ? ownWreck() : wreckNear();
+  const wreck = aftermath.running ? firstWreck() : brokenDown() ? ownWreck() : wreckNear();
   if (!wreck) {
     note('Central: nenhum veículo batido para guinchar por aqui.', true);
     return;
@@ -6004,13 +7480,27 @@ function deliverPatrol(): void {
   note(base.count('oficina') ? 'Guincho: deixei a viatura na oficina. Para em cima do elevador e o mecânico conserta.' : 'Guincho: deixei a viatura no posto.', true);
 }
 
+/** The first free spot from `start` back, out of the player's sight: a queue may reach that far. */
+function clearStart(start: number, direction: 1 | -1): number {
+  const here = onFoot ?? player;
+  let index = Math.round(start);
+  for (let n = 0; n < 20; n += 1) {
+    const at = track.offset(index, layout.home(index, direction));
+    if ((racha || Math.hypot(at.x - here.x, at.z - here.z) > 170) && !allVehicles().some((other) => Math.hypot(other.x - at.x, other.z - at.z) < 14)) return index;
+    const next = Math.round(track.along(index, -direction * 15, 40));
+    if (next === index) break;
+    index = next;
+  }
+  return index;
+}
+
 /** Where help comes from: 300 m off, out of sight, on whichever side has the road for it. */
 function comeFrom(at: { index: number; lateral: number }): { direction: 1 | -1; start: number } {
   const start = (way: number): number => track.along(at.index, -way * 300, 40);
   const room = (way: number): number => way * track.between(start(way), at.index);
   // Across a median there is no reaching it: come down its own side.
   const direction: 1 | -1 = layout.median(at.index) > 0.5 ? (at.lateral >= 0 ? 1 : -1) : room(1) >= room(-1) ? 1 : -1;
-  return { direction, start: Math.round(start(direction)) };
+  return { direction, start: clearStart(start(direction), direction) };
 }
 
 /** The tow driver back in the cab, or left standing if the truck is gone; the cable put away. */
@@ -6048,7 +7538,7 @@ function hangCable(line: THREE.Line, a: THREE.Vector3, b: THREE.Vector3, sag: nu
 function removeTow(): void {
   if (!towTruck) return;
   // The racha's car goes to the pound, and the player stays watching.
-  if (carGone && racha) player.model.root.removeFromParent();
+  if (carGone && (racha || fallen())) player.model.root.removeFromParent();
   else if (carGone) deliverPatrol();
   if (towTruck.tow) towCrewIn(towTruck.tow, true);
   towTruck.vehicle.model.root.removeFromParent();
@@ -6058,6 +7548,8 @@ function removeTow(): void {
 
 /** Takes a wreck off the road for good: a fresh vehicle waits to enter the stretch in its slot. */
 function haulAway(wreck: Driver): THREE.Object3D {
+  // Nobody rides on the tow truck's bed.
+  emptyOut(wreck.vehicle);
   if (wreck === ownTow) {
     carGone = true;
     ownTow = null;
@@ -6100,8 +7592,9 @@ function towing(dt: number): void {
     const at = track.locate(target.vehicle.x, target.vehicle.z, v.trackIndex);
     const gap = driver.direction * track.between(v.trackIndex, at.index);
     // Held up by another wreck or a queue that won't move: it winches from where it got to,
-    // soon when close, after a while from up to a winch cable's length off.
-    const wait = Math.abs(gap) < 18 ? 6 : Math.abs(gap) < 35 ? 15 : Infinity;
+    // soon when close, after a while from up to a winch cable's length off (longer at a big
+    // crash, where the wrecks may lie across the whole road well before the one it came for).
+    const wait = Math.abs(gap) < 18 ? 6 : Math.abs(gap) < 35 ? (aftermath.running ? 8 : 15) : aftermath.running && Math.abs(gap) < 70 ? 15 : Infinity;
     job.timer = v.speed < 0.3 && wait < Infinity ? job.timer + dt : 0;
     if ((gap < -6 && v.speed < 0.4) || job.timer > wait) {
       job.phase = 'stopped';
@@ -6216,7 +7709,7 @@ function towing(dt: number): void {
     job.cable = null;
     // With a pound at the post the wreck ends up there (our own patrol goes to the workshop).
     if (racha) note('Guincho: carro no caminhão, vai para o pátio de apreensão.', true);
-    else if (load === player.model.root) note('Guincho: viatura no caminhão. Sobe aí na boleia, que eu te levo pro posto (F).', true);
+    else if (load === player.model.root) note(fallen() ? 'Guincho: viatura no caminhão, vai para a oficina do posto.' : 'Guincho: viatura no caminhão. Sobe aí na boleia, que eu te levo pro posto (F).', true);
     else if (base.impound(load.clone())) note('Guincho: veículo removido, vai para o pátio do posto.', true);
     else note('Guincho: veículo removido.', true);
     op.target = doorOf(v);
@@ -6664,13 +8157,13 @@ function buildFullPost(): void {
 // --- the ambulance
 
 let ambulance: Driver | null = null;
-/** A line from the radio in the HUD, for a few seconds. */
+/** The last line said, and the seconds the balloon still shows it. */
 let radio = { text: '', time: 0 };
 /** The last thing heard on the radio, for the radio's display on the dashboard. */
 let radioLine = '';
 // --- calls from the Central: an accident or a breakdown somewhere on the roads, at a km
 
-type CallKind = 'acidente' | 'pane';
+type CallKind = 'acidente' | 'pane' | HeistKind;
 interface Call {
   kind: CallKind;
   /** The road sample it happened at, and which side of the road. */
@@ -6689,14 +8182,14 @@ interface Call {
   /** Seconds the officer has stood by the broken-down car. */
   talk: number;
 }
-const CALL_TEXT: Record<CallKind, string> = { acidente: 'acidente com vítima', pane: 'veículo quebrado no acostamento' };
+const CALL_TEXT: Record<CallKind, string> = { acidente: 'acidente com vítima', pane: 'veículo quebrado no acostamento', forte: 'assalto a carro-forte, bandidos armados', carga: 'roubo de carga em andamento', banco: 'assalto a banco, dois carros em fuga' };
 let call: Call | null = null;
 /** Seconds to the next call. */
 let callTimer = 45;
 const calls = { done: 0, refused: 0, arrival: 0 };
 
 /** A paved stretch some 1.5 to 6 km from the patrol, clear of junctions and road ends. */
-function callSite(): number | null {
+function callSite(from = 1500, to = 6000): number | null {
   for (let tries = 0; tries < 80; tries += 1) {
     const index = Math.floor(Math.random() * track.count);
     if (kilometre(track, index) === null) continue;
@@ -6704,19 +8197,25 @@ function callSite(): number | null {
     if (index < first + 150 || index > last - 150) continue;
     if (track.meets.some(({ main }) => Math.abs(main - index) < 120)) continue;
     const distance = Math.hypot(track.x(index) - player.x, track.z(index) - player.z);
-    if (distance > 1500 && distance < 6000) return index;
+    if (distance > from && distance < to) return index;
   }
   return null;
 }
 
-function offerCall(): void {
-  const index = callSite();
+function offerCall(told?: HeistKind): void {
+  const special = told === 'banco' || (!told && chaseDue());
+  const town = special ? townSite(700, told ? 2500 : 5000) : null;
+  const index = town ? town.index : told ? callSite(700, 1800) ?? callSite() : callSite();
   if (index === null) return;
-  const kind: CallKind = act?.order?.call ?? (Math.random() < 0.6 ? 'acidente' : 'pane');
+  if (town) jobs.day = campaignDay;
+  const robbery = town ? 'banco' : told ?? (heistDue() ? (Math.random() < 0.5 ? 'forte' : 'carga') : null);
+  if (robbery && !town) robbed = true;
+  const kind: CallKind = robbery ?? act?.order?.call ?? (Math.random() < 0.6 ? 'acidente' : 'pane');
   const side: 1 | -1 = Math.random() < 0.5 ? 1 : -1;
   const at = track.offset(index, side * (layout.edge(index, side) + 2.5));
   call = { kind, index, side, x: at.x, z: at.z, phase: 'offered', timer: 0, since: 0, driver: null, victim: null, talk: 0 };
   if (!radioOpen()) return note('O rádio da viatura está chamando, mas daqui não dá para ouvir. Volte até ela.');
+  if (town) return note(`Central: assalto a banco em ${town.name}! Dois carros preparados em fuga ${radioPlace(index)}, com o Gavião em cima. Viatura, é com você?`, true);
   note(`Central: ${CALL_TEXT[kind]} ${radioPlace(index)}. Viatura, pode atender?`, true);
 }
 
@@ -6728,6 +8227,8 @@ function answerCall(): void {
   call.since = clockTime;
   note(`Viatura: QSL, a caminho ${radioPlace(call.index)}.`, true);
   guide = { route: null, timer: 2.5, said: new Set() };
+  if (call.kind === 'forte' || call.kind === 'carga') askSupport(call);
+  if (call.kind === 'banco') note('Gavião: estou no ar, viatura. Vou marcando o caminho deles no seu mapa.', true);
 }
 
 /** Down arrow: the offer goes to the free patrol nearest the call, at once. */
@@ -6748,6 +8249,16 @@ function passCall(): void {
 
 /** Puts the scene on the road: a borrowed vehicle from the traffic pool, off at the shoulder. */
 function stageCall(c: Call): void {
+  if (c.kind === 'banco') {
+    // Ahead of the player and going the same way, the road being the same.
+    const here = player.trackIndex;
+    if (track.strand(here) === track.strand(c.index)) c.side = track.between(here, c.index) >= 0 ? 1 : -1;
+    stageHeist(c.kind, c);
+    helicopter?.remove();
+    helicopter = new Helicopter(scene, c.x + 70, c.z + 70, 0);
+    return note('Gavião: lá vão eles, dois carros! O preto e o vinho. Encoste neles, viatura!', true);
+  }
+  if (c.kind === 'forte' || c.kind === 'carga') return stageHeist(c.kind, c);
   const driver = traffic.find((d) => d.waiting && !d.vehicle.model.rider && d.vehicle.halfWidth < 1.2);
   if (!driver) return;
   const v = driver.vehicle;
@@ -6785,10 +8296,10 @@ const routeBoard = new RouteBoard();
 const JUNCTION_NAMES: Record<string, string> = { roundabout: 'Rotatória', interchange: 'Trevo' };
 
 /** The signs down the right of the screen, from the route the partner reads (ui/routeBoard.ts). */
-function routeSigns(c: Call, way: Route, wrongWay: boolean): RouteSign[] {
+function routeSigns(c: Errand, way: Route, wrongWay: boolean): RouteSign[] {
   const gone = guide.travelled ?? 0;
   const signs: RouteSign[] = [];
-  if (wrongWay) signs.push({ key: 'back', arrow: '⟲', title: 'Meia-volta', sub: 'o chamado é pro outro lado', metres: 0, tone: 'warn' });
+  if (wrongWay) signs.push({ key: 'back', arrow: '⟲', title: 'Meia-volta', sub: 'é pro outro lado', metres: 0, tone: 'warn' });
   for (const step of way.steps) {
     const road = step.road === 'terra' ? 'Estrada de terra' : step.road;
     const kind = JUNCTION_NAMES[step.kind] ?? 'Entroncamento';
@@ -6803,15 +8314,30 @@ function routeSigns(c: Call, way: Route, wrongWay: boolean): RouteSign[] {
   signs.push({
     key: 'call',
     arrow: '↑',
-    title: 'Ocorrência',
-    sub: `${c.kind === 'pane' ? 'veículo em pane' : 'acidente'}, ${way.last === c.side ? 'lado direito' : 'lado esquerdo'}`,
+    title: c.title,
+    sub: `${c.what}, ${way.last === c.side ? 'lado direito' : 'lado esquerdo'}`,
     metres: Math.max(0, way.length - gone),
     tone: 'call',
   });
   return signs;
 }
 
+/** Where the player is being led: the Central's call, or the getaway's next stop. */
+interface Errand {
+  index: number;
+  side: 1 | -1;
+  title: string;
+  what: string;
+}
+function errand(): Errand | null {
+  if (getaway) return getaway.goal && { ...getaway.goal, title: getaway.phase === 'home' ? 'Posto' : 'Encontro', what: getaway.phase === 'home' ? 'posto de combustível' : 'a turma espera' };
+  if (!call || (call.phase !== 'going' && !(call.kind === 'banco' && heist?.fleeing))) return null;
+  return { ...call, title: call.kind === 'banco' && heist ? 'Gavião' : 'Ocorrência', what: { pane: 'veículo em pane', acidente: 'acidente', forte: 'carro-forte', carga: 'roubo de carga', banco: 'carros em fuga' }[call.kind] };
+}
+
 function partner(text: string, key: string): void {
+  // Alone in the getaway car; and in a chase the helicopter does the talking.
+  if (getaway || heist?.kind === 'banco') return;
   if (guide.said.has(key)) return;
   guide.said.add(key);
   note(`Parceiro: ${text}`);
@@ -6823,8 +8349,8 @@ function spoken(metres: number): string {
 }
 
 function guiding(dt: number): void {
-  const c = call;
-  if (!c || c.phase !== 'going' || onFoot || !playerAboard) {
+  const c = errand();
+  if (!c || onFoot || !playerAboard) {
     routeBoard.show([]);
     return;
   }
@@ -6874,8 +8400,8 @@ function closeCall(text: string): void {
 }
 
 function calling(dt: number): void {
-  // No calls from the Central in a racha.
-  if (racha) return;
+  // No calls from the Central in a racha, nor in a car without its radio.
+  if (racha || getaway) return;
   if (!call) {
     // The first two days the Central only calls for what the captain is teaching.
     if (act && act.chapter < 2 && !act.order?.call) return;
@@ -6902,7 +8428,8 @@ function calling(dt: number): void {
   }
   const here = onFoot ?? player;
   const distance = Math.hypot(c.x - here.x, c.z - here.z);
-  if (!c.driver && distance < 600) stageCall(c);
+  if (!c.driver && !heist && distance < (c.kind === 'banco' ? 330 : 600)) stageCall(c);
+  if (c.kind === 'forte' || c.kind === 'carga' || c.kind === 'banco') return heistCall(c, distance);
   if (c.phase === 'going' && distance < 40) {
     c.phase = 'there';
     calls.arrival = clockTime - c.since;
@@ -6942,8 +8469,8 @@ function callLine(): string {
   return calls.done + calls.refused ? `  <span class="dim">chamados ${calls.done}${calls.refused ? ` · perdidos ${calls.refused}` : ''}</span>` : '';
 }
 
-/** The call in the radio's balloon: what, where and how far. */
-function callBalloon(): string {
+/** The call on the radio's panel: what, where and how far. */
+function callPanel(): string {
   if (!call) return '';
   if (call.phase === 'offered' && !radioOpen()) return `O RÁDIO DA VIATURA ESTÁ CHAMANDO (${Math.ceil(25 - call.timer)} s)`;
   const km = (Math.hypot(call.x - player.x, call.z - player.z) / 1000).toFixed(1).replace('.', ',');
@@ -6981,16 +8508,129 @@ let patrols: Patrol[] = [];
 let me: Officer = crew()[0]!;
 const PATROL_CRUISE = 22;
 
-function startPatrols(): void {
+/** The team over time: who was taken away for good, the patrols waiting for someone new, and the warned or caught at this shift's end. */
+const team = { gone: [] as string[], vacant: [] as { unit: string; day: number }[], warned: [] as string[], caught: [] as string[] };
+/** Days until the superintendency sends someone new. */
+const VACANCY = 2;
+
+/** `people`: the team as it is (a save, a scene started over); without, the one a game begins with. */
+function startPatrols(people?: Officer[]): void {
   for (const patrol of patrols) if (patrol.driver) patrol.driver.vehicle.model.root.removeFromParent();
   const paved = track.strands.filter(({ code, first, last }) => code !== 'terra' && last - first > 3000);
-  const [first, ...others] = crew(givenPost());
+  const [first, ...others] = people ?? crew(givenPost());
   me = first!;
   if (gameMode === 'campanha') promoteTo(me, 'Sgt.');
   patrols = others.map((officer, n) => {
     const strand = paved[(n * 3 + 1) % paved.length] ?? track.strands[0]!;
     return { officer, index: Math.round((strand.first + strand.last) / 2), direction: n % 2 ? -1 : 1, driver: null, job: null, out: false };
   });
+}
+
+/** Someone new for a patrol, on its road. */
+function enlistRookie(unit: string): Officer {
+  const rookie = recruit(unit, [...crewNow().map((officer) => officer.name), ...team.gone], givenPost());
+  const strand = track.strand(policeAt(track));
+  patrols.push({ officer: rookie, index: Math.round((strand.first + strand.last) / 2), direction: 1, driver: null, job: null, out: false });
+  return rookie;
+}
+
+/** The internal affairs, heard on the radio. */
+function affairsSay(lines: string[]): void {
+  talk.say({ name: 'Corregedoria · Maj. Prado', seed: 'Corregedoria · Maj. Prado', shirt: '#3a3f4a', radio: true }, lines, true);
+}
+
+/** The shift's end: what each took on it, looked at. Returns the report's lines. */
+function affairs(): string[] {
+  const notes: string[] = [];
+  for (const officer of crewNow()) {
+    const name = `${officer.rank} ${officer.name}`;
+    // Nobody is taken away in the first act: he is still learning.
+    const what = review(officer, !act);
+    if (what === 'warned') {
+      team.warned.push(officer.name);
+      notes.push(`Corregedoria: ${name} advertido por dinheiro sem explicação.`);
+    } else if (what === 'jailed') {
+      team.caught.push(officer.name);
+      notes.push(`Corregedoria: ordem de prisão para ${name}.`);
+    }
+  }
+  return notes;
+}
+
+/** As the next shift begins: the warnings given, the caught taken away, and the empty patrols filled. */
+function affairsAct(): void {
+  for (const name of team.warned.splice(0)) {
+    if (name !== me.name) continue;
+    affairsSay(['Tem dinheiro na sua mão que o soldo não explica.', act ? 'Desta vez fica na advertência. Na próxima, não.' : 'Desta vez é advertência. Se continuar, é prisão. Se quiser contar, a sua ficha no PC tem a declaração.']);
+  }
+  for (const name of team.caught.splice(0)) takeAway(name);
+  for (const empty of [...team.vacant]) {
+    if (patrols.length && campaignDay - empty.day < VACANCY) continue;
+    team.vacant.splice(team.vacant.indexOf(empty), 1);
+    const rookie = enlistRookie(empty.unit);
+    note(`Superintendência: ${rookie.rank} ${rookie.name} se apresenta para a ${callSign(rookie)}.`, true);
+  }
+}
+
+/** Prison, and off the team for good (owner, 22/12). The game goes on with whoever is left. */
+function takeAway(name: string): void {
+  const officer = crewNow().find((one) => one.name === name);
+  if (!officer) return;
+  const who = `${officer.rank} ${officer.name}`;
+  team.gone.push(name);
+  schedule.delete(name);
+  cases?.dealOver(name, campaignDay, true);
+  if (name === SOLDIER_NAME) cases?.soldierGone(campaignDay, 'Moraes foi preso pela corregedoria. O caso morreu com a ficha dele.');
+  reputation.superintendencia = Math.max(0, reputation.superintendencia - 8);
+  reputation.populacao = Math.max(0, reputation.populacao - 6);
+  reputation.equipe = Math.max(0, reputation.equipe - 6);
+  const mine = officer === me;
+  let empty = officer.unit;
+  if (mine) {
+    clearScene();
+    if (!patrols.length) enlistRookie('00');
+    // The oldest hand there is steps in.
+    const next = patrols.find((patrol) => patrol.officer.unit === '01') ?? patrols.find((patrol) => !team.caught.includes(patrol.officer.name)) ?? patrols[0]!;
+    shelve(next);
+    patrols = patrols.filter((patrol) => patrol !== next);
+    me = next.officer;
+  } else {
+    const patrol = patrols.find((one) => one.officer === officer)!;
+    shelve(patrol);
+    patrols = patrols.filter((one) => one !== patrol);
+  }
+  // The post is never without a commander: whoever the player is now has the 01.
+  if (empty === '01') {
+    empty = me.unit;
+    me.unit = '01';
+    if (gameMode === 'campanha') me.rank = 'Sgt.';
+    if (me.name === SOLDIER_NAME) cases?.soldierGone(campaignDay, 'Moraes assumiu o comando do posto. As faltas ficaram para trás.');
+  } else if (me.unit === '00') [me.unit, empty] = [empty, '00'];
+  if (empty !== '00') team.vacant.push({ unit: empty, day: campaignDay });
+  if (mine) returnToPost();
+  affairsSay(
+    mine
+      ? [`${who}, o senhor está preso por corrupção. Entregue a arma e o distintivo.`, `${me.rank} ${me.name} assume a ${callSign(me)}. O posto não pode parar.`]
+      : [`${who} foi preso por corrupção e está fora da polícia. O posto recebe outro policial em ${VACANCY} dias.`],
+  );
+  if (mine) note(`Agora você é o ${me.rank} ${me.name}, ${callSign(me)}.`);
+}
+
+/** Whatever the player was in the middle of is over. */
+function clearScene(): void {
+  if (checkpoint) toggleCheckpoint();
+  if (closure) toggleClosure();
+  aftermath.clear();
+  if (heist) clearHeist();
+  clearGetaway();
+  carGone = false;
+  ownTow = null;
+  riding = null;
+  removeTow();
+  if (call) {
+    if (call.driver) call.driver.call = call.driver.breakdown = false;
+    call = null;
+  }
 }
 
 /** The free patrol nearest a call takes it; null if none is free. */
@@ -7039,7 +8679,7 @@ function shelve(patrol: Patrol): void {
 function unshelve(patrol: Patrol, force = false): void {
   const index = patrol.index;
   const at = track.offset(index, layout.home(index, patrol.direction));
-  const vehicle = new Vehicle(patrolModel(), PATROL_UTILITY);
+  const vehicle = new Vehicle(patrolModel(patrol.officer.unit), PATROL_UTILITY);
   if (!force && spawnTaken(vehicle, at)) return;
   scene.add(vehicle.model.root);
   vehicle.place(at.x, at.z, track.heading(index) + (patrol.direction < 0 ? Math.PI : 0), force ? 0 : PATROL_CRUISE * 0.8);
@@ -7105,7 +8745,8 @@ function patrolling(dt: number): void {
  * in the car they leave; the new one's car is where it was, near or far.
  */
 function switchOfficer(): void {
-  if (onFoot || !playerAboard || checkpoint || closure) {
+  if (getaway) return note('No meio deste serviço, não.');
+  if (onFoot || !playerAboard || checkpoint || (closure && !aftermath.running)) {
     note('Para trocar de policial, esteja na viatura, sem blitz nem interdição montada.');
     return;
   }
@@ -7183,20 +8824,42 @@ function markPatrols(g: CanvasRenderingContext2D): void {
   }
 }
 
-function note(text: string, onRadio = false): void {
-  if (onRadio && onFoot && !onFoot.down && !radioReach() && !atPost() && handsetSignal() > 0) text = hissed(text);
-  if (onRadio) {
-    radioLine = text;
-    if (radioReach()) audio?.radio();
-  }
-  radio = { text, time: 7 };
-  // Someone the post knows is talking: their portrait and a balloon say it, not the radio's strip.
-  if (!racha && spoken3d(text, onRadio)) radio.time = 0;
+/** The voice of whoever speaks by radio, through the set the officer hears it on (game/mutter.ts). */
+function speakOnAir(seed: string, text: string, seconds: number): void {
+  if (!onFoot && !radioReach()) return;
+  const handset = onFoot && !onFoot.down && !radioReach() && !atPost() && !riding;
+  // The old handset hisses even beside the post.
+  const clear = handset ? handsetSignal() * (me.kit.radio === 'velho' ? 0.7 : 1) : 1;
+  audio?.radio({ seed, text, seconds, clear });
 }
 
-const talk = new Talk(renderer, (line) => {
-  if (line.radio && (onFoot || radioReach())) audio?.radio();
-});
+function note(text: string, onRadio = false): void {
+  if (onRadio && onFoot && !onFoot.down && !radioReach() && !atPost() && handsetSignal() > 0) text = hissed(text);
+  if (onRadio) radioLine = text;
+  radio = { text, time: 7 };
+  // Someone the post knows is talking: their portrait says it, not the balloon.
+  if (!racha && spoken3d(text, onRadio)) radio.time = 0;
+  else if (onRadio) {
+    const at = text.indexOf(': ');
+    const named = at > 0 && at < 24;
+    const words = named ? text.slice(at + 2) : text;
+    radioLog.add(named ? text.slice(0, at) : '', words);
+    speakOnAir(named ? text.slice(0, at) : 'Central', words, secondsFor(words));
+    radio.time = 0;
+  }
+}
+
+/** What came by radio, top left (ui/radioLog.ts). */
+const radioLog = new RadioLog();
+const talk = new Talk(
+  renderer,
+  (line, text, seconds) => {
+    if (line.radio) speakOnAir(line.seed, text, seconds);
+  },
+  radioLog.slot,
+  (speaker, text) => radioLog.add(speaker.name, text),
+  () => audio?.hush(),
+);
 window.addEventListener(
   'keydown',
   (event) => {
@@ -7236,6 +8899,33 @@ function gapTo(driver: Driver, victim: Victim): number {
   return driver.direction * track.between(driver.vehicle.trackIndex, at.index);
 }
 
+const AMBULANCE: VehicleSpec = { ...CAR, mass: 1500, cgHeight: 0.85, torque: 160, final: 3.9, drag: 1.1, brake: 12000, grip: 0.95, frontShare: 0.5, frontDrive: 0 };
+/** The van as an ambulance, or as the morgue's. */
+function ambulanceModel(paint: string, hearse = false): { model: CarModel; lights: THREE.Mesh[] } {
+  const model = buildCar({ kind: 'van', color: paint, accent: paint });
+  // A red band along the sides and a red and white light bar (the morgue's van has neither).
+  const red = (x: number, y: number, along: number, parent: THREE.Object3D): void => {
+    const band = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.16, along), ps1Material('#c8282a', 0.0015));
+    band.position.set(x, y, 0);
+    parent.add(band);
+  };
+  const high = model.roof * 0.52;
+  for (const side of hearse ? [] : [-1, 1]) red(side * (model.width / 2 + 0.008), high, model.length * 0.98, model.chassis);
+  // The doors stand proud of the body, so each has its own piece (and takes it along when torn off).
+  for (const { mesh } of hearse ? [] : model.parts.filter((part) => part.kind === 'door')) {
+    red(Math.sign(mesh.position.x) * 0.041, high - mesh.position.y, (mesh.geometry as THREE.BoxGeometry).parameters.depth, mesh);
+  }
+  const lights: THREE.Mesh[] = [];
+  const cabinY = model.cabin?.position.y ?? 0;
+  for (const side of hearse ? [] : [-1, 1]) {
+    const light = new THREE.Mesh(new THREE.BoxGeometry(model.width * 0.36, 0.14, 0.28), onLand(new THREE.MeshBasicMaterial({ color: '#5a1410' })));
+    light.position.set(side * model.width * 0.19, model.roof - cabinY + 0.08, model.length * 0.32);
+    (model.cabin ?? model.chassis).add(light);
+    lights.push(light);
+  }
+  return { model, lights };
+}
+
 /**
  * G on the radio: an ambulance comes for every casualty on the road. It enters
  * some 300 m off, out of sight, runs with its lights on (traffic gives way), stops
@@ -7256,22 +8946,8 @@ function callAmbulance(only?: 'living' | 'dead'): void {
   const at = track.locate(first.figure.position.x, first.figure.position.z, player.trackIndex);
   const { direction, start } = comeFrom(at);
   const paint = hearse ? '#4a4d52' : '#f2efe6';
-  const model = buildCar({ kind: 'van', color: paint, accent: paint });
-  // A red band along the sides and a red and white light bar (the morgue's van has neither).
-  for (const side of hearse ? [] : [-1, 1]) {
-    const band = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.16, model.length * 0.98), ps1Material('#c8282a', 0.0015));
-    band.position.set(side * (model.width / 2 + 0.008), model.roof * 0.52, 0);
-    model.chassis.add(band);
-  }
-  const lights: THREE.Mesh[] = [];
-  const cabinY = model.cabin?.position.y ?? 0;
-  for (const side of hearse ? [] : [-1, 1]) {
-    const light = new THREE.Mesh(new THREE.BoxGeometry(model.width * 0.36, 0.14, 0.28), onLand(new THREE.MeshBasicMaterial({ color: '#5a1410' })));
-    light.position.set(side * model.width * 0.19, model.roof - cabinY + 0.08, model.length * 0.32);
-    (model.cabin ?? model.chassis).add(light);
-    lights.push(light);
-  }
-  const vehicle = new Vehicle(model, { ...CAR, mass: 1500, cgHeight: 0.85, torque: 160, final: 3.9, drag: 1.1, brake: 12000, grip: 0.95, frontShare: 0.5, frontDrive: 0 });
+  const { model, lights } = ambulanceModel(paint, hearse);
+  const vehicle = new Vehicle(model, AMBULANCE);
   scene.add(model.root);
   const place = track.offset(start, layout.home(start, direction));
   vehicle.place(place.x, place.z, track.heading(start) + (direction < 0 ? Math.PI : 0), 18);
@@ -7315,8 +8991,8 @@ function buildStretcher(): THREE.Group {
 }
 
 /** The casualty lying on the stretcher, face up, in their own shirt. */
-function patientFigure(shirt: string): THREE.Object3D {
-  const figure = new Walker(0, 0, 0, shirt).figure;
+function patientFigure(shirt: string, seed?: string): THREE.Object3D {
+  const figure = new Walker(0, 0, 0, shirt, { seed }).figure;
   figure.position.set(0, 0.32, 0.05);
   figure.rotation.set(-Math.PI / 2, 0, 0);
   figure.scale.multiplyScalar(0.95);
@@ -7388,8 +9064,8 @@ function rescue(dt: number): void {
       return;
     }
     // With the way blocked by wrecks, the medics go the rest on foot.
-    // (At a big crash, a long way if need be.)
-    job.timer = v.speed < 0.3 && ahead && ahead.gap < (aftermath.running ? 110 : 40) ? job.timer + dt : 0;
+    // (At a big crash, as far as anyone was thrown.)
+    job.timer = v.speed < 0.3 && ahead && ahead.gap < (aftermath.running ? 220 : 40) ? job.timer + dt : 0;
     if (ahead && ((ahead.gap < 8 && v.speed < 0.6) || job.timer > (ahead.gap < 40 ? 5 : 9))) {
       job.phase = 'stopped';
       job.timer = 0;
@@ -7455,6 +9131,7 @@ function rescue(dt: number): void {
         job.walk = 0;
         // Set it down and kneel by the casualty, on the other side.
         job.step = 'work';
+        casualties.takeOut(target);
         job.timer = 0;
         job.medics.forEach((medic, index) => {
           medic.carry = null;
@@ -7479,7 +9156,7 @@ function rescue(dt: number): void {
       if (job.timer > 3) {
         // Onto the stretcher: the casualty lies on it now, not on the road.
         if (job.stretcher && !job.loaded) {
-          job.stretcher.add(job.hearse ? bodyCover(0.1) : patientFigure(target.shirt));
+          job.stretcher.add(job.hearse ? bodyCover(0.1) : patientFigure(target.shirt, target.figure.userData.seed as string));
           job.loaded = true;
         }
         casualties.remove(target);
@@ -7543,6 +9220,279 @@ function driverOf(v: Vehicle): Driver | undefined {
   return traffic.find((driver) => driver.vehicle === v);
 }
 
+// --- the people inside the vehicles (game/crew.ts; owner, 22/12)
+
+/** Worked out the first time anyone looks; null for one with nobody in it (parked, or a motorcycle). */
+const insides = new WeakMap<Vehicle, Crew | null>();
+/** Past this nobody can tell whether there is anyone inside. */
+const CREW_SEEN = 95;
+const PLAIN = [...SHIRTS, '#3a7a4a', '#4a6ea8', '#8a4a7a', '#d8782a', '#a8442f', '#5a6a7a', '#c9a33c'];
+
+function insideOf(v: Vehicle, driver: Driver | undefined): Crew | null {
+  const known = insides.get(v);
+  // A parked car the player took has somebody in it now.
+  if (known || (known === null && v !== player)) return known;
+  const people = v.model.seats.length ? whoRides(v, driver) : [];
+  const made = people.length ? new Crew(v.model, people) : null;
+  insides.set(v, made);
+  return made;
+}
+
+/** Nobody in it: worked out again if it goes back on the road. */
+function emptyOut(v: Vehicle): void {
+  insides.get(v)?.drop();
+  insides.delete(v);
+}
+
+/** Who sits where. Few wore the belt on the 1990s road, and hardly anyone in the back. */
+function whoRides(v: Vehicle, driver: Driver | undefined): Passenger[] {
+  const seats = v.model.seats;
+  const somebody = (seat: number, shirt = PLAIN[Math.floor(Math.random() * PLAIN.length)]!, belt = Math.random() < (seats[seat]?.front ? 0.45 : 0.05)): Passenger => ({ seat, shirt, seed: `gente ${Math.floor(Math.random() * 1e6)}`, belt });
+  const officers = (first: string, second: string): Passenger[] => [{ seat: 0, shirt: UNIFORM, seed: first, belt: true }, { seat: 1, shirt: UNIFORM, seed: second, belt: true }];
+  if (v === player) {
+    if (racha) return [somebody(0, racha.choice.mine.color, false)];
+    // The getaway's car: he is alone in it until the others get in (game/getaway.ts keeps count of them).
+    if (v === jobs.lent) return [{ seat: 0, shirt: UNIFORM, seed: `${me.rank} ${me.name}`, belt: belted }];
+    return officers(`${me.rank} ${me.name}`, `parceiro de ${me.name}`);
+  }
+  if (bus?.vehicle === v || v.model.kind === 'bus') {
+    // A limited cast, so that a full bus is cheap to fill; no two alike in the same one.
+    const from = Math.floor(Math.random() * 60);
+    const full = 0.75 + Math.random() * 0.2;
+    const riders = seats.map((_, seat) => seat).filter((seat) => seat > 0 && Math.random() < full);
+    return [somebody(0, '#dfe4ea', true), ...riders.map((seat, n) => ({ seat, shirt: PLAIN[(from + n) % 60 % PLAIN.length]!, seed: `passageiro ${(from + n) % 60}`, belt: false }))];
+  }
+  if (!driver) {
+    const mine = lotCars.find((car) => car.vehicle === v);
+    if (mine) return [somebody(0, UNIFORM)];
+    // The masons, all in the one van; the lorry's driver and his mate.
+    if (works.vehicles.includes(v)) return seats.map((_, seat) => seat).filter((seat) => seat < 2 || (v.model.kind === 'van' && Math.random() < 0.7)).map((seat) => somebody(seat, seat % 2 ? '#d8782a' : '#efe9da'));
+    return [];
+  }
+  if (driver.rescue) return [0, 1].map((seat) => somebody(seat, driver.rescue!.hearse ? '#5a5e64' : '#f4f1e8', true));
+  if (driver.tow) return [somebody(0, '#d8782a', true)];
+  if (driver.patrol) return officers(`${driver.patrol.officer.rank} ${driver.patrol.officer.name}`, `parceiro de ${driver.patrol.officer.name}`);
+  if (driver.chase || driver.relief || driver.backup) return officers(`policial ${Math.random()}`, `policial ${Math.random()}`);
+  if (driver.gang) return [0, 1].map((seat) => somebody(seat, ['#2b2b2e', '#4a3328'][seat], false));
+  if (driver.racer) return [somebody(0, racha?.choice.rival.color, Math.random() < 0.5)];
+  const back = v.model.kind === 'van' ? 0.4 : v.model.kind === 'suv' ? 0.3 : 0.2;
+  return seats.map((_, seat) => seat).filter((seat) => seat === 0 || Math.random() < (seat === 1 ? 0.45 : back)).map((seat) => somebody(seat));
+}
+
+/** Whoever drives it: the same person inside, on foot and on the stretcher. */
+function atTheWheel(v: Vehicle, driver: Driver | undefined): { shirt: string; seed?: string } {
+  return insideOf(v, driver)?.driver?.who ?? { shirt: SHIRTS[victims % SHIRTS.length]! };
+}
+
+/** Who is in their seat right now, and who has stepped out. */
+function seatThem(v: Vehicle, driver: Driver | undefined, inside: Crew): void {
+  const [first, second] = [inside.driver, inside.sitters.find((one) => one.who.seat === 1)];
+  const seat = (one: Sitter | undefined, there: boolean): void => {
+    if (one && !one.hurt) one.away = !there;
+  };
+  if (v === player || parked.includes(v)) {
+    const mine = v === player;
+    seat(first, mine && playerAboard && !onFoot);
+    if (!racha) seat(second, mine && !(checkpoint && carrier() === v));
+    return;
+  }
+  if (!driver) {
+    const car = lotCars.find((one) => one.vehicle === v);
+    if (car) seat(first, car.phase !== 'parked');
+    else if (works.vehicles.includes(v)) for (const one of inside.sitters) seat(one, v.ignition);
+    return;
+  }
+  const working = driver.gang === 'parked' || (!!driver.scene && aftermath.left(driver));
+  const supporting = !!support?.man && !!driver.patrol && support.patrol === driver.patrol;
+  seat(first, driver.aboard && !working && !supporting && !driver.tow?.operator);
+  if (driver.scene || driver.gang || driver.rescue || (checkpoint && carrier() === v)) seat(second, driver.aboard && !working && !driver.rescue?.medics.length && !(checkpoint && carrier() === v));
+}
+
+/** By the door on that side (+1 the driver's), level with the seat. */
+function besideSeat(v: Vehicle, side: number, along: number): { x: number; z: number } {
+  const out = side * (v.halfWidth + 0.7);
+  const [sin, cos] = [Math.sin(v.heading), Math.cos(v.heading)];
+  const reach = Math.max(-v.halfLength * 0.8, Math.min(v.halfLength * 0.8, along));
+  return { x: v.x + cos * out + sin * reach, z: v.z - sin * out + cos * reach };
+}
+
+/** Hurt, they stay in the seat until somebody takes them out. */
+function hurtInside(v: Vehicle, one: Sitter, speed: number, serious: boolean): Victim {
+  const { shirt, seed, seat } = one.who;
+  one.hurt = true;
+  one.away = false;
+  victims += 1;
+  const side = Math.sign(one.seat.x) || (seat % 2 ? -1 : 1);
+  return casualties.addInside(
+    buildFigure(shirt, { seed }),
+    {
+      of: v,
+      // Winched up, or off the map: nothing left to be inside of.
+      at: () => (v.model.root.parent === scene ? besideSeat(v, side, one.seat.z) : null),
+      out: () => {
+        one.inside = false;
+      },
+    },
+    speed,
+    shirt,
+    serious,
+  );
+}
+
+/** The officer the player is, hurt at the wheel: knocked out for a moment, or for the medics. */
+function playerHurt(one: Sitter, speed: number, serious: boolean): void {
+  playerAboard = false;
+  const victim = hurtInside(player, one, speed, serious);
+  // Owner, 21/12: hurt, somebody calls the ambulance.
+  if (serious || racha) {
+    witness = 5 + Math.random() * 4;
+    if (!racha) note('Sem cinto, você bateu com tudo no painel. Alguém chama a ambulância!');
+    return;
+  }
+  thrownOfficer = victim;
+  victim.timer = 4;
+  note('Sem cinto, você bateu a cabeça no para-brisa. Já se levanta. (B afivela o cinto.)');
+}
+
+/** What the blow does to each one inside: `forward` and `left` are how fast it throws them, m/s. */
+function crashInside(v: Vehicle, driver: Driver | undefined, impact: Impact, forward: number, left: number): void {
+  if (impact.deltaV < 1.5) return;
+  const inside = insideOf(v, driver);
+  if (!inside) return;
+  seatThem(v, driver, inside);
+  inside.jolt(forward, left);
+  if (impact.deltaV < 5) return;
+  // The robbery keeps count of its own people (game/heist.ts): only its driver, and only out.
+  if (driver?.gang) {
+    if (driver.aboard && forward > 9) {
+      driver.aboard = false;
+      eject(v, impact, atTheWheel(v, driver).shirt, atTheWheel(v, driver).seed);
+    }
+    return;
+  }
+  // A road can only take so many casualties at once.
+  let room = casualties.waiting().length > 10 ? 0 : v.model.kind === 'bus' ? 4 : 2;
+  const start = Math.floor(Math.random() * inside.sitters.length);
+  inside.sitters.forEach((_, n) => {
+    const one = inside.sitters[(start + n) % inside.sitters.length]!;
+    if (!one.shown || one.hurt) return;
+    const drives = one.who.seat === 0;
+    if (!drives && (room <= 0 || v === jobs.lent)) return;
+    if (v === player && drives) one.who.belt = belted;
+    const result = fate(one.who, one.seat, forward, left);
+    if (result === 'fit') return;
+    if (v === player && drives) {
+      // With the belt on, it holds.
+      if (belted) return;
+      if (result === 'out') {
+        playerAboard = false;
+        one.away = true;
+        eject(v, impact, one.who.shirt, one.who.seed, one.seat.x);
+        witness = 5 + Math.random() * 4;
+      } else if (result !== 'light' || impact.deltaV > 8) playerHurt(one, impact.deltaV, result !== 'light');
+      return;
+    }
+    if (drives && driver) driver.aboard = false;
+    if (!drives) room -= 1;
+    if (result === 'out') {
+      one.inside = false;
+      eject(v, impact, one.who.shirt, one.who.seed, one.seat.x);
+      return;
+    }
+    const victim = hurtInside(v, one, impact.deltaV, result !== 'light');
+    if (result === 'dead') casualties.die(victim);
+  });
+}
+
+/** Another face of the car on the ground: those without a belt are thrown about, and now and then out. */
+function tumbleInside(v: Vehicle): void {
+  const driver = driverOf(v);
+  const inside = insideOf(v, driver);
+  if (!inside) return;
+  inside.jolt((Math.random() - 0.4) * 6, (Math.random() - 0.5) * 12);
+  if (v.tumbles < 2 || driver?.gang) return;
+  let room = casualties.waiting().length > 10 ? 1 : 2;
+  const still = { vehicle: v, other: null, x: v.x, z: v.z, nx: 0, nz: 0, deltaV: 0 } as unknown as Impact;
+  for (const one of inside.sitters) {
+    if (!one.shown || one.hurt || room <= 0) continue;
+    const mine = v === player && one.who.seat === 0;
+    if (v === jobs.lent && !mine) continue;
+    const belt = mine ? belted : one.who.belt;
+    const roll = Math.random();
+    const out = !belt && roll < 0.12 && v.model.kind !== 'bus';
+    const hurt = out || roll < (belt ? 0.06 : mine ? 0.6 : 0.4);
+    if (!hurt || (mine && belt)) continue;
+    room -= 1;
+    if (mine) {
+      if (!out) {
+        playerHurt(one, 8, roll < 0.4);
+        continue;
+      }
+      playerAboard = false;
+      one.away = true;
+      witness = 5 + Math.random() * 4;
+    } else {
+      if (one.who.seat === 0 && driver) driver.aboard = false;
+      if (!out) {
+        hurtInside(v, one, 8, !belt && roll < 0.25);
+        continue;
+      }
+      one.inside = false;
+    }
+    eject(v, still, one.who.shirt, one.who.seed, one.seat.x);
+  }
+}
+
+/** With the driver gone, the others get out one by one, on the verge's side, and walk off the road. */
+function getThemOut(v: Vehicle, driver: Driver, inside: Crew, dt: number): void {
+  const civil = !driver.aboard && !helping(driver) && !driver.gang && !driver.chase && !driver.patrol && !driver.relief;
+  if (!civil || v.speed > 0.6) {
+    inside.still = 0;
+    return;
+  }
+  inside.still += dt;
+  if (inside.still < (v.burning ? 0.35 : 2.2)) return;
+  inside.still -= v.burning ? 0.35 : 1.1;
+  const gone = inside.sitters.filter((one) => !one.inside && !one.hurt).length;
+  // A bus's worth of people on the verge would cost too much; from a fire, though, everybody runs.
+  if (gone >= 10 && !v.burning) return;
+  const next = inside.sitters.find((one) => one.shown && !one.hurt && one.who.seat > 0);
+  if (!next) return;
+  next.inside = false;
+  if (gone >= 22) return;
+  const place = track.locate(v.x, v.z, v.trackIndex);
+  const verge = place.lateral >= 0 ? 1 : -1;
+  const door = [1, -1]
+    .map((side) => besideSeat(v, side, v.model.kind === 'bus' ? 4.8 : next.seat.z))
+    .sort((a, b) => verge * (track.locate(b.x, b.z, v.trackIndex).lateral - track.locate(a.x, a.z, v.trackIndex).lateral))[0]!;
+  const walker = new Walker(door.x, door.z, v.heading, next.who.shirt, next.who);
+  walker.hurry = v.burning;
+  walker.target = track.offset(place.index + ((gone * 3) % 11) - 5, verge * (layout.edge(place.index, verge) + 4.2 + Math.random() * 4 + (v.burning ? 5 : 0)));
+  walkers.push(walker);
+  scene.add(walker.figure, walker.shadow);
+}
+
+/** Every frame, after the vehicles have moved. */
+function ridersInside(dt: number): void {
+  const drivers = new Map(traffic.map((driver) => [driver.vehicle, driver]));
+  const eye = onFoot ?? player;
+  for (const v of allVehicles()) {
+    const far = Math.hypot(v.x - eye.x, v.z - eye.z);
+    if (far > CREW_SEEN) {
+      insides.get(v)?.hide();
+      continue;
+    }
+    const driver = drivers.get(v);
+    const inside = insideOf(v, driver);
+    if (!inside) continue;
+    seatThem(v, driver, inside);
+    if (driver) getThemOut(v, driver, inside, dt);
+    inside.update(dt, v.ax, v.ay, far < 45);
+  }
+  // Too long in the fire.
+  for (const victim of casualties.waiting()) if (victim.inside && victim.state !== 'dead' && (victim.inside.of as Vehicle).burnTime > 25) casualties.die(victim);
+}
+
 function throwWheel(v: Vehicle, x: number, z: number): void {
   const { index, distance } = nearestWheel(v.model, point.set(x, 0.4, z));
   const wheel = index >= 0 ? v.model.wheels[index] : null;
@@ -7562,13 +9512,13 @@ function throwWheel(v: Vehicle, x: number, z: number): void {
 }
 
 /** Thrown through the windscreen: the speed the body had before the car stopped. */
-function eject(v: Vehicle, impact: Impact, shirt: string): void {
+function eject(v: Vehicle, impact: Impact, shirt: string, seed?: string, across = 0): void {
   // On a motorcycle (the racha's) the one thrown is the rider already on it.
   if (v === player && v.model.rider) return throwRider(v, 0.9, impact);
-  const figure = buildFigure(shirt);
+  const figure = buildFigure(shirt, { seed });
   const sin = Math.sin(v.heading);
   const cos = Math.cos(v.heading);
-  figure.position.set(v.x + sin * v.halfLength * 0.4, 1.3, v.z + cos * v.halfLength * 0.4);
+  figure.position.set(v.x + sin * v.halfLength * 0.4 + cos * across, 1.3, v.z + cos * v.halfLength * 0.4 - sin * across);
   figure.rotation.y = v.heading;
   const keep = 0.85;
   const velocity = new THREE.Vector3(
@@ -7597,6 +9547,7 @@ function describe(thing: unknown): string {
 }
 
 function damage(impact: Impact): void {
+  if (heist && impact.other === player) heist.rammed(impact.vehicle, impact.deltaV);
   const v = impact.vehicle;
   const dv = impact.deltaV;
   if (DEV_TOOLS && dv > 2) onCrash?.(v, impact.other);
@@ -7629,7 +9580,8 @@ function damage(impact: Impact): void {
   mechanical(v, felt, frontal);
 
   const driver = driverOf(v);
-  if (driver && dv > 3) v.wrecked = true;
+  // A gang running from the police does not stop at the first knock.
+  if (driver && dv > (driver.gang === 'fleeing' ? 7.5 : 3)) v.wrecked = true;
   // A motorcycle rider goes flying in any real hit.
   // Hit from the side on the move it takes less to go over.
   const topples = v.ride && Math.abs(side) > 0.6 && v.speed > 5 ? 2.2 : 3.5;
@@ -7642,19 +9594,7 @@ function damage(impact: Impact): void {
     playerAboard = false;
     throwRider(v, 0.9, impact);
   }
-  // Few belt it on the 1990s road: a hard frontal crash throws the driver out.
-  if (frontal > 0.65) {
-    if (driver?.aboard && dv > 9) {
-      driver.aboard = false;
-      eject(v, impact, SHIRTS[victims % SHIRTS.length] ?? '#f2d24a');
-    } else if (v === player && playerAboard && !belted && dv > 9) {
-      // The officer too, without the belt; with it, the belt holds.
-      playerAboard = false;
-      eject(v, impact, racha ? RACHA_RED : UNIFORM);
-      // Owner, 21/12: thrown out, somebody calls the ambulance.
-      witness = 5 + Math.random() * 4;
-    }
-  }
+  crashInside(v, driver, impact, frontal * dv, side * dv);
   // Standing with nobody on it, a knock is enough.
   if (dv > 2 && !driver?.aboard && (v !== player || !playerAboard || onFoot)) v.goDown(side);
   // Down already, or knocked down by this: every blow throws the motorcycle about.
@@ -7868,11 +9808,7 @@ function tumbleDamage(v: Vehicle): void {
   // landings light what runs out: the longer the roll, the likelier the fire.
   if (v.fuel > 0 && Math.random() < 0.08) v.fuelLeak = Math.min(0.4, v.fuelLeak + 0.1 + Math.random() * 0.1);
   if (v.fuelLeak > 0 && v.speed > 4 && Math.random() < 0.12) v.burning = true;
-  // Rolling over unbelted, the officer goes out through a window by the second face.
-  if (v === player && playerAboard && !belted && v.tumbles >= 2 && Math.random() < 0.6) {
-    playerAboard = false;
-    eject(v, { vehicle: v, other: null, x: v.x, z: v.z, nx: 0, nz: 0, deltaV: 0 } as unknown as Impact, racha ? RACHA_RED : UNIFORM);
-  }
+  tumbleInside(v);
   if (audio) audio.crash(heard(), v.x, v.z, 6 + Math.abs(v.rollRate));
 }
 
@@ -7982,7 +9918,8 @@ let remounting: { walker: Walker; driver: Driver; sit: () => void }[] = [];
 /** Their motorcycle still goes, and nobody else has a say in it: the police, the tow truck, a race, a call. */
 function canRemount(driver: Driver): boolean {
   if (!driver.vehicle.fall || driver.vehicle.unfit || driver.aboard || !traffic.includes(driver)) return false;
-  if (racha || aftermath.running || towTruck?.tow?.target === driver) return false;
+  if (racha || towTruck?.tow?.target === driver) return false;
+  if (aftermath.running && Math.hypot(driver.vehicle.x - aftermath.centre().x, driver.vehicle.z - aftermath.centre().z) < 180) return false;
   return !(driver.held || driver.stop || driver.racer || driver.chase || driver.call || driver.street || driver === smuggler);
 }
 
@@ -8062,11 +9999,9 @@ function raiseBike(dt: number): void {
   note('Moto de pé. Ela segue do jeito que ficou: vá com calma.');
 }
 
-/** The colour of a figure's shirt (its torso, see buildFigure). */
+/** The colour of a figure's shirt (see buildFigure). */
 function shirtOf(figure: THREE.Object3D): string {
-  const torso = figure.children[1] as THREE.Mesh | undefined;
-  const material = torso?.material as THREE.MeshLambertMaterial | undefined;
-  return material ? `#${material.color.getHexString()}` : '#f2d24a';
+  return (figure.userData.shirt as string | undefined) ?? '#f2d24a';
 }
 
 // --- fuel fires and the boiada
@@ -8205,6 +10140,7 @@ function getIn(): void {
     let bestGap = Math.min(3.2, Math.hypot(onFoot.x - mine.x, onFoot.z - mine.z));
     for (const car of parked) {
       if (car.rolledOver && (!car.fall || car.unfit)) continue;
+      if (car === jobs.lent && !getaway) continue;
       const other = doorOf(car);
       const near = Math.hypot(onFoot.x - other.x, onFoot.z - other.z);
       if (near <= bestGap) {
@@ -8308,17 +10244,8 @@ function people(dt: number): void {
         practise(me, 'calma', 0.12);
       }
     } else {
-      // The officer looks at the mouse; W and S walk the way he looks, A and D to the side.
-      const aim = view.groundUnderCursor();
-      // With a gun out, the mouse sets the mark on the ground, no farther than the gun reaches.
-      if (aim && armed) {
-        const out = Math.hypot(aim.x - onFoot.x, aim.z - onFoot.z);
-        const reach = WEAPONS[armed].range;
-        if (out > reach) {
-          aim.x = onFoot.x + ((aim.x - onFoot.x) / out) * reach;
-          aim.z = onFoot.z + ((aim.z - onFoot.z) / out) * reach;
-        }
-      }
+      // The officer looks where the view does; W and S walk that way and back, A and D to the side.
+      const aim = behindOfficer() ? footAim() : null;
       cursorAim = aim ? { x: aim.x, z: aim.z } : null;
       const off = aim ? Math.hypot(aim.x - onFoot.x, aim.z - onFoot.z) : 0;
       let face = aim && off > 0.6 ? Math.atan2(aim.x - onFoot.x, aim.z - onFoot.z) : onFoot.heading;
@@ -8374,7 +10301,7 @@ function people(dt: number): void {
       officerRises(at);
       continue;
     }
-    const walker = new Walker(at.x, at.z, 0, victim.shirt);
+    const walker = new Walker(at.x, at.z, 0, victim.shirt, { seed: victim.figure.userData.seed as string });
     walkers.push(walker);
     scene.add(walker.figure, walker.shadow);
     const driver = victim.remount?.driver as Driver | undefined;
@@ -8390,7 +10317,7 @@ function people(dt: number): void {
     if (driver.still < (v.burning ? 0.3 : 1.2)) continue;
     driver.aboard = false;
     const door = doorOf(v);
-    const walker = new Walker(door.x, door.z, v.heading + Math.PI / 2, driver.chase ? UNIFORM : driver.racer ? RACHA_BLUE : (SHIRTS[walkers.length % SHIRTS.length] ?? '#f2d24a'));
+    const walker = new Walker(door.x, door.z, v.heading + Math.PI / 2, atTheWheel(v, driver).shirt, atTheWheel(v, driver));
     const at = track.locate(door.x, door.z, v.trackIndex);
     const side = at.lateral >= 0 ? 1 : -1;
     walker.target = track.offset(at.index + (v.burning ? 0 : 3), side * (layout.edge(at.index, side) + 4.5 + Math.random() * 2));
@@ -8562,7 +10489,8 @@ function visuals(dt: number, frameIndex: number): void {
       v.model.chassis.traverse((object) => {
         const mesh = object as THREE.Mesh;
         const material = mesh.material as THREE.MeshLambertMaterial | undefined;
-        if (mesh.isMesh && material?.color) material.color.lerp(charred, char);
+        // (People share one material with everybody else in the game.)
+        if (mesh.isMesh && material?.color && !material.userData.shared) material.color.lerp(charred, char);
       });
     }
   });
@@ -8734,7 +10662,7 @@ function actTick(dt: number): void {
 }
 
 function drawOrders(): void {
-  const closing = act?.mayClose(nightShift) && !(act.last && !act.order) ? 'Encerre o expediente: PC, opção 7' : '';
+  const closing = act?.mayClose(nightShift) && !(act.last && !act.order) ? (nightShift ? 'Turno da noite: patrulhe até as 6h, ou encerre antes no PC, opção 7' : 'Encerre o expediente: PC, opção 7') : '';
   const covered = menu.open || papersOpen || shiftReport.open || mapOpen || postOpen || fichario.open || kitScreen.open || base.building || keysPanel.classList.contains('open');
   ordersPanel.render(covered ? null : act ? daySheet(act, campaignDay, closing) : commandSheet());
 }
@@ -8797,16 +10725,28 @@ function backToPost(): void {
   }
   const mine = patrols.find((patrol) => patrol.officer.unit === '01');
   if (mine) [me, mine.officer] = [mine.officer, me];
-  if (carGone || riding || player.model.kind !== 'patrol') return;
+  if (carGone || riding) return;
+  returnToPost();
+}
+
+/** Whoever the player is, on foot by the garage, his patrol in its bay and in one piece. */
+function returnToPost(): void {
   if (onFoot) {
     holster();
     onFoot.figure.removeFromParent();
     onFoot.shadow.removeFromParent();
     onFoot = null;
   }
-  if (player.wrecked || player.burning || player.rolledOver) {
+  player.model.root.removeFromParent();
+  scene.add(player.model.root);
+  // Prisoners handed over, the partner fit again.
+  emptyOut(player);
+  // Another officer's car: his own, with his number on the roof.
+  const other = player.model.kind === 'patrol' && (player.model.root.userData.number ?? '01') !== me.unit;
+  if (other) player.model.root.userData.number = me.unit;
+  if (other || player.wrecked || player.burning || player.rolledOver || brokenDown() || (player.ride && !player.model.rider)) {
     // Fetched and mended overnight, on the post's budget.
-    const fuel = player.fuel;
+    const fuel = Math.max(player.fuel, player.tank * 0.25);
     player.model.root.removeFromParent();
     player = rebuilt(player);
     player.fuel = fuel;
@@ -8815,7 +10755,19 @@ function backToPost(): void {
     headlight.removeFromParent();
     headlight.target.removeFromParent();
     player.model.chassis.add(sirenLight, headlight, headlight.target);
-    base.budget = Math.max(0, base.budget - 20);
+    if (!other) base.budget = Math.max(0, base.budget - 20);
+  }
+  // Out on the motorcycle or a pickup: that one goes to its own place, and the patrol waits in its bay.
+  const patrol = player.model.kind === 'patrol' ? undefined : parked.find((car) => car.model.kind === 'patrol');
+  if (patrol) {
+    const other = player;
+    if (other.ride) {
+      const at = base.spot(MOTO_SPOT.i, MOTO_SPOT.j);
+      other.place(at.x, at.z, base.facingRoad + MOTO_SPOT.turn, 0);
+      other.trackIndex = policeAt(track);
+    } else parkInBay(other, isWrecker(other) && parked.some((car) => car.model.kind === 'dually' && !isWrecker(car)) ? 2 : 1);
+    other.ignition = false;
+    swapCar(patrol);
   }
   siren = sirenFast = belted = false;
   playerIndicator = null;
@@ -8838,7 +10790,7 @@ function pcLetter(): void {
       'DE:   SUPERINTENDENCIA DA PRB',
       `PARA: ${plain(`${me.rank} ${me.name}`)}`,
       '',
-      reputation.superintendencia >= GOOD_NAME ? 'PELOS BONS SERVICOS PRESTADOS NO POSTO, O SENHOR ESTA' : 'POR FALTA DE OUTRO NOME, E COM RESSALVAS, O SENHOR ESTA',
+      me.conduct < -0.15 ? 'APESAR DO QUE SE COMENTA DA SUA CONDUTA, O SENHOR ESTA' : reputation.superintendencia >= GOOD_NAME ? (me.conduct > 0.15 ? 'PELOS BONS SERVICOS E PELA CONDUTA EXEMPLAR, O SENHOR ESTA' : 'PELOS BONS SERVICOS PRESTADOS NO POSTO, O SENHOR ESTA') : 'POR FALTA DE OUTRO NOME, E COM RESSALVAS, O SENHOR ESTA',
       'PROMOVIDO A 2o SARGENTO E DESIGNADO PARA A CHEFIA DE UM',
       'POSTO NOVO, NO KM 15 DA RE-34.',
       '',
@@ -8918,8 +10870,9 @@ function postFacts(): PostFacts {
   };
 }
 
+const SOLDIER_NAME = 'Moraes';
 function soldier(): Officer | undefined {
-  return crewNow().find((officer) => officer.unit === SOLDIER);
+  return crewNow().find((officer) => officer.name === SOLDIER_NAME);
 }
 
 function caseFacts(): CaseFacts {
@@ -8945,7 +10898,12 @@ const VOICES: Record<Voice, () => Speaker> = {
   capitao: () => ({ name: CAPTAIN, seed: CAPTAIN, shirt: UNIFORM, radio: true }),
   superintendente: () => ({ name: 'Superint. Valadares', seed: 'Superint. Valadares', shirt: '#3a3f4a', radio: true }),
   soldado: () => ({ name: 'Sd. Moraes', seed: 'Sd. Moraes', shirt: UNIFORM, radio: true }),
-  cabo: () => ({ name: 'Cb. Teodoro', seed: 'Cb. Teodoro', shirt: UNIFORM, radio: true }),
+  // Teodoro speaks for the team; with him gone, whoever is there.
+  cabo: () => {
+    const one = crewNow().find((officer) => officer.name === 'Teodoro') ?? patrols.map((patrol) => patrol.officer).find((officer) => officer.name !== SOLDIER_NAME);
+    const name = one ? `${one.rank} ${one.name}` : 'Central · Op. Marlene';
+    return { name, seed: name, shirt: UNIFORM, radio: true };
+  },
   motorista: () => ({ name: 'Motorista do baú', seed: 'motorista do baú azul', shirt: '#7a4a3a', radio: false }),
   anonimo: () => ({ name: 'Telefone da guarita', seed: 'voz ao telefone', shirt: '#4a4a48', radio: true }),
 };
@@ -8960,6 +10918,16 @@ function applyNews(news: News[]): void {
     if (!effects) continue;
     if (effects.budget) base.budget = Math.max(0, base.budget + effects.budget);
     for (const key of ['superintendencia', 'populacao', 'equipe'] as const) reputation[key] = Math.max(0, Math.min(100, reputation[key] + (effects[key] ?? 0)));
+    const taker = crewNow().find((officer) => officer.name === cases?.taker);
+    if (taker && effects.envelope) {
+      pocketCash(taker, effects.envelope, 'envelope');
+      sway(taker, -0.05);
+    }
+    if (taker && effects.suspicion) Object.assign(taker, { suspicion: Math.min(1, taker.suspicion + effects.suspicion), crooked: taker.crooked + 1 });
+    if (taker && effects.confessed) {
+      base.budget = Math.max(0, base.budget - owed(taker));
+      confess(taker);
+    }
     const one = soldier();
     if (!one) continue;
     one.morale = Math.max(0, Math.min(1, one.morale + (effects.morale ?? 0)));
@@ -9077,7 +11045,7 @@ function dropSmuggler(): void {
 
 /** The verdict at its window (approach). */
 function smugglerStopped(how: 'held' | 'released' | 'bribe'): void {
-  if (cases) applyNews(cases.stopped(campaignDay, how));
+  if (cases) applyNews(cases.stopped(campaignDay, how, me.name));
   if (how === 'held') smuggler = null;
 }
 
@@ -9180,8 +11148,13 @@ function sendStreetRace(): boolean {
   street = { cars };
   const text = `racha na ${strand.code}, dois carros, passando por ${radioPlace(near.index).replace(/^na [^,]+, /, 'volta do ')}. Giroflex ligado e mande encostar.`;
   if (!radioOpen()) return true;
-  if (act2) talk.say(VOICES.central(), [`Atenção, viaturas: ${text}`], true);
-  note(`Central: ${text}`, true);
+  if (!act2) note(`Central: ${text}`, true);
+  else {
+    // In the campaign it waits its turn behind whoever is talking, and is said once.
+    radioLine = `Central: ${text}`;
+    radio = { text: radioLine, time: 0 };
+    talk.say(VOICES.central(), [`Atenção, viaturas: ${text}`], true);
+  }
   return true;
 }
 
@@ -9399,6 +11372,7 @@ function endShift(): void {
   if (did.victims) notes.push(`${did.victims} ${did.victims > 1 ? 'vítimas' : 'vítima'} na estrada neste turno.`);
   if (did.refused) notes.push(`${did.refused} ${did.refused > 1 ? 'chamados perdidos' : 'chamado perdido'}.`);
   if (worn) notes.push(`${worn} ${worn > 1 ? 'policiais exaustos' : 'policial exausto'} no fim do turno.`);
+  notes.push(...affairs());
   notes.push(...lessons());
   for (const need of base.needs().slice(0, 2)) notes.push(`Posto: ${need}.`);
   const night = nightShift;
@@ -9435,6 +11409,13 @@ function endShift(): void {
 function startShift(): void {
   if (nightShift) campaignDay += 1;
   nightShift = !nightShift;
+  robbed = false;
+  if (me.hurt < 1) me.hurt = 0;
+  for (const patrol of patrols) {
+    if (!patrol.officer.hurt) continue;
+    patrol.officer.hurt = 0;
+    Object.assign(patrol, { out: false, job: null, driver: null });
+  }
   shiftLeft = 12;
   lastHour = sky.hour;
   // The crew changes: whoever comes on has rested, better with bunks at the post.
@@ -9453,6 +11434,7 @@ function startShift(): void {
     talk.clear();
     if (next || act.order) takeTurn(act.begin(facts()));
   }
+  affairsAct();
   if (cases) {
     dropSmuggler();
     applyNews(cases.shift(caseFacts()));
@@ -9465,6 +11447,8 @@ function startShift(): void {
 
 const SAVE_KEY = 'tresvias.save.v1';
 interface GameSave {
+  /** The special jobs: the day of the last, and refusals in a row. */
+  jobs?: { day: number; no: number };
   version: 1;
   day: number;
   night: boolean;
@@ -9474,7 +11458,9 @@ interface GameSave {
   tally: typeof tally;
   calls: { done: number; refused: number };
   victims: number;
-  crew: { name: string; fatigue: number; morale: number; conduct: number; skills: Skills; gained: Skills; kit: Kit }[];
+  /** In order: the player first. Saves from before 22/12 have neither the unit nor the rest. */
+  crew: ({ name: string; fatigue: number; morale: number; conduct: number; skills: Skills; gained: Skills; kit: Kit } & Partial<Officer>)[];
+  team?: typeof team;
   store: Store;
   post: PostSave;
   /** What the masons and the lorries still have to do there. */
@@ -9504,7 +11490,9 @@ function saveGame(post?: PostSave): void {
     tally: { ...tally },
     calls: { done: calls.done, refused: calls.refused },
     victims,
-    crew: [me, ...patrols.map((patrol) => patrol.officer)].map((officer) => ({ name: officer.name, fatigue: officer.fatigue, morale: officer.morale, conduct: officer.conduct, skills: officer.skills, gained: officer.gained, kit: officer.kit })),
+    crew: crewNow().map((officer) => ({ ...officer })),
+    team: { ...team },
+    jobs: { day: jobs.day, no: jobs.no },
     store,
     post: post ?? base.snapshot(),
     ...(post ? {} : { works: works.snapshot() }),
@@ -9575,7 +11563,11 @@ function loadGame(): boolean {
   seenVictims = victims;
   outfitted = true;
   store = { ...save.store };
-  for (const officer of [me, ...patrols.map((patrol) => patrol.officer)]) {
+  Object.assign(team, { gone: [], vacant: [], warned: [], caught: [] }, save.team);
+  Object.assign(jobs, { day: -9, no: 0 }, save.jobs);
+  // The team as it was left, the commander first: some may be gone, others new.
+  if (save.team) startPatrols(save.crew.map((one) => ({ ...CLEAN, ...one, hurt: one.hurt && one.hurt < 1 ? one.hurt : 0 }) as Officer).sort((a, b) => a.unit.localeCompare(b.unit)));
+  else for (const officer of crewNow()) {
     const kept = save.crew.find((one) => one.name === officer.name);
     if (kept) Object.assign(officer, { fatigue: kept.fatigue, morale: kept.morale, conduct: kept.conduct, skills: { ...kept.skills }, gained: { ...kept.gained }, kit: { ...kept.kit } });
   }
@@ -9611,7 +11603,7 @@ function applyOptions(o: MenuOptions): void {
 /** The racha's choice of vehicle, drawn in the world's place while that menu is open. */
 const carPicker = new CarPicker(
   renderer,
-  RACERS.map((racer) => ({ maker: racer.maker, name: racer.name, type: racer.type, build: () => racerModel(racer, RACHA_RED) })),
+  RACERS.map((racer) => ({ maker: racer.maker, name: racer.name, type: racer.type, build: (color) => racerModel(racer, color) })),
 );
 const menu = new GameMenu(
   {
@@ -9634,20 +11626,19 @@ const menu = new GameMenu(
       hadSave = true;
       titleOrbit = true;
     },
-    racha: (id, awd) => {
-      sessionStorage.setItem('tresvias.rachaAwd', awd ? '1' : '0');
+    racha: (choice) => {
       // A test: the saved game stays as it is.
       sessionStorage.setItem('tresvias.skipTitle', '1');
       sessionStorage.setItem('tresvias.newMode', 'racha');
-      sessionStorage.setItem('tresvias.rachaCar', id);
+      storeChoice(choice);
       location.reload();
     },
     racers: RACERS.map(({ id, kind, maker, name, type }) => ({ id, maker, name, type, emblem: EMBLEM[kind], signature: kind === 'policeMoto' ? null : SIGNATURE[kind] })),
     figures: (id, awd) => {
       const racer = RACERS.find((one) => one.id === id)!;
-      return measure(racerModel(racer, RACHA_RED), racer.spec(), awd);
+      return measure(racerModel(racer, '#808080'), racer.spec(), awd);
     },
-    lastRacer: () => sessionStorage.getItem('tresvias.rachaCar') ?? 'beetle',
+    lastChoice: () => loadChoice(RACERS.map((racer) => racer.id)),
     apply: applyOptions,
     campaign: CAMPAIGN_OPEN,
     controls: () =>
@@ -9666,11 +11657,12 @@ const menu = new GameMenu(
         '  ↓ .............. corpo para trás: freia melhor com S; acelerando, empina',
         '',
         'A PÉ',
-        '  mouse .......... para onde ele olha e anda (a linha pontilhada)',
+        '  mouse .......... vira o policial e a câmera, atrás dele',
         '  W S / A D ...... frente e trás / de lado · Shift corre · C agacha',
         '  E .............. socorre, aborda, usa a sala · F sobe no carro',
         '  1 2 3 4 ........ revólver, escopeta, submetralhadora, FAL',
-        '  6 equipamento dos soldados · L lanterna',
+        '  6 equipamento dos soldados · L lanterna · 7 cigarro · 8 chiclete',
+        '  F2 ............. câmera longe ou perto',
         '  botão direito .. mira · clique atira',
         '',
         'NO POSTO',
@@ -9732,7 +11724,10 @@ window.addEventListener('keydown', (event) => {
 // --- reset
 
 function reset(): void {
+  clearGetaway();
   aftermath.clear();
+  shotDown = false;
+  me.hurt = 0;
   player.model.root.removeFromParent();
   for (const car of parked) car.model.root.removeFromParent();
   parked = [];
@@ -9763,6 +11758,7 @@ function reset(): void {
   thrownOfficer = null;
   Object.assign(tally, { stops: 0, tickets: 0, wrong: 0, blind: 0, bribes: 0, escaped: 0, held: 0, arrests: 0 });
   radio.time = 0;
+  radioLog.clear();
   debris.clear();
   stream.crops.reset();
   effects.clear();
@@ -9779,13 +11775,9 @@ function reset(): void {
   herdTimer = 20;
   call = null;
   callTimer = 45;
+  clearHeist();
   // The scene starts over, not the people: what they learned and carry stays.
-  const before = crewNow();
-  startPatrols();
-  for (const officer of crewNow()) {
-    const same = before.find((one) => one.unit === officer.unit);
-    if (same) Object.assign(officer, { skills: same.skills, gained: same.gained, kit: same.kit });
-  }
+  startPatrols(crewNow().sort((a, b) => a.unit.localeCompare(b.unit)).map((officer) => Object.assign(officer, { hurt: 0, closed: 0, fatigue: Math.min(officer.fatigue, 0.2), morale: Math.max(officer.morale, 0.5) })));
   Object.assign(calls, { done: 0, refused: 0, arrival: 0 });
   broken.length = 0;
   glass.clear();
@@ -9828,7 +11820,7 @@ window.addEventListener('keydown', (event) => {
   }
   if (event.code === 'KeyE') {
     if (onFoot) {
-      if (!useDoor() && !talkStaff() && !towKey() && !buyWrecker() && !armoury() && !postRooms()) approach();
+      if (!cuff() && !usePhone() && !useDoor() && !talkStaff() && !towKey() && !buyWrecker() && !armoury() && !postRooms()) approach();
     } else shift(1);
   }
   if (DEV_TOOLS && event.code === 'KeyN') sky.hour = (sky.hour + 2) % 24;
@@ -9839,6 +11831,12 @@ window.addEventListener('keydown', (event) => {
     else toggleLamps();
   }
   if (event.code === 'Digit6' && !base.building) openKit();
+  if (event.code === 'Digit7' && !base.building) fromPocket('smokes');
+  if (event.code === 'Digit8' && !base.building) fromPocket('gum');
+  if (event.code === 'F2') {
+    event.preventDefault();
+    if (behindOfficer()) note(view.swapRig() === 'medio' ? 'Câmera a pé: meio-termo, alta e longe (F2 troca).' : 'Câmera a pé: perto, no ombro (F2 troca).');
+  }
   if (event.code === 'KeyB') toggleBelt();
   if (event.code === 'Digit4') toggleAwd();
   // Y answers and Shift+Y passes anywhere, without opening the radio; the arrows too, except on a
@@ -10014,8 +12012,10 @@ function markMini(): void {
 }
 let lastVelocity = new THREE.Vector2();
 function drawDashboard(dt: number): void {
-  // On foot there is no dashboard (owner, 21/12), unless leaning in at the driver's window for the radio.
-  const shown = !watching() && (!onFoot || radioReach());
+  // On foot there is no dashboard (owner, 21/12), but while leaning in at the driver's window for the
+  // radio (R): what he carries is there instead (ui/footHud.ts).
+  if (onFoot && !radioReach()) radioMenu.classList.remove('open');
+  const shown = !watching() && (!onFoot || radioMenu.classList.contains('open'));
   const wanted = shown ? 'block' : 'none';
   if (dashCanvas.style.display !== wanted) dashCanvas.style.display = wanted;
   if (!shown) return;
@@ -10035,7 +12035,7 @@ function drawDashboard(dt: number): void {
       health: v.health,
       fuelLeak: v.fuelLeak > 0,
       radiatorLeak: v.radiatorLeak,
-      lamps: playerLamps ?? sky.lampsOn,
+      lamps: playerLit(),
       siren,
       giroflex: siren,
       sirenTone,
@@ -10130,6 +12130,8 @@ function promptLine(): string {
     if (aiding) hints.push(`SOCORRENDO ${Math.min(100, Math.round((aiding.aid / AID_TIME) * 100))}%`);
     else if (casualties.nearestNeedingAid(onFoot.x, onFoot.z, 1.9)) hints.push('segure E para socorrer');
   }
+  if (onFoot && heist?.surrendered(onFoot.x, onFoot.z, CUFF)) hints.push('E algema');
+  if (atPhone()) hints.push(jobs.offer ? 'E aceita o serviço · afaste-se para recusar' : 'E usa o orelhão');
   if (atWindow()) hints.push('E aborda o motorista');
   else if (onFoot ? stopCandidate() : siren && stopCandidate()) hints.push('botão direito manda parar');
   if (!towTruck && wreckNear()) hints.push('guincho pelo rádio');
@@ -10148,10 +12150,11 @@ keysPanel.textContent =
   '            L farol · Z/X ou ←/→ setas · V pisca-alerta · J limpador · B cinto · I chave de ignição · 4 liga o 4x4 · F desce · K troca de policial\n' +
   'NA MOTO     ↑ deita no tanque e corre mais · ↓ corpo para trás: com S freia melhor, com W empina (demais, cai)\n' +
   '            atravessou demais, cai · caída, F ao lado dela ergue e segue, se não estragou muito\n' +
-  'A PÉ        mouse mira · W/S frente e trás · A/D de lado · SHIFT corre · E socorre/aborda · F sobe na viatura\n' +
+  'A PÉ        mouse vira o policial e a câmera · W/S frente e trás · A/D de lado · SHIFT corre · E socorre/aborda · F sobe na viatura\n' +
   '            C agacha · 1 revólver · 2 escopeta · 3 submetralhadora · 4 FAL (equipar na sala de armas com E)\n' +
+  '            7 cigarro (firma a mão) · 8 chiclete (espanta o sono) · F2 câmera longe ou perto\n' +
   '            6 equipamento e atributos dos soldados · L lanterna, longe da viatura\n' +
-  '            o alvo no chão segue o mouse até o alcance da arma · segure o botão direito para mirar · clique atira\n' +
+  '            a rodinha afasta a câmera · o alvo fica no meio da tela · segure o botão direito para mirar · clique atira\n' +
   'NO POSTO    O obras: 1 a 8 escolhe o cômodo, R gira, clique constrói, botão direito demole\n' +
   '            P situação do posto (equipe, cansaço, moral) · E no alojamento dorme, no refeitório come\n' +
   'SEMPRE      botão direito (ou H) manda parar · R rádio (na viatura, na moto ou o HT a pé):\n' +
@@ -10204,11 +12207,12 @@ function stuck(): boolean {
 function drawHud(): void {
   const v = player;
   let status = '';
-  if (watching()) status = '';
-  else if (onFoot?.down) status = '<span class="warn">POLICIAL ATROPELADO · Backspace recomeça</span>';
+  if (watching()) status = racha ? '' : `<span class="warn">VOCÊ ESTÁ FERIDO</span> <span class="dim">${aftermath.status} · WASD olha em volta · Backspace recomeça</span>`;
+  else if (onFoot?.down) status = `<span class="warn">${shotDown ? 'POLICIAL BALEADO' : 'POLICIAL ATROPELADO'} · Backspace recomeça</span>`;
   else if (raising()) status = '<span class="dim">ERGUENDO A MOTO</span>';
   else if (onFoot) status = `<span class="dim">A PÉ · ${v.fall && !v.unfit ? 'F ergue a moto' : v.fall ? 'moto sem condição: guincho pelo rádio' : 'F volta pra viatura'}</span>`;
   else if (thrownOfficer && !thrownOfficer.serious) status = '<span class="warn">VOCÊ CAIU · já se levanta</span>';
+  else if (!playerAboard && casualties.within(player).some((victim) => victim.shirt === UNIFORM)) status = '<span class="warn">VOCÊ ESTÁ FERIDO DENTRO DA VIATURA · Backspace recomeça</span>';
   else if (!playerAboard) status = '<span class="warn">POLICIAL EJETADO · Backspace recomeça</span>';
   else if (v.fall) status = '<span class="warn">CAIU · Backspace recomeça</span>';
   else if (v.rolledOver) status = '<span class="warn">CAPOTOU · Backspace recomeça</span>';
@@ -10219,6 +12223,7 @@ function drawHud(): void {
   const line =
     status +
     heat +
+    heistLine() +
     casualtyLine() +
     tallyLine() +
     callLine() +
@@ -10226,13 +12231,10 @@ function drawHud(): void {
     promptLine() +
     (keysHint ? '  <span class="dim">F1 comandos</span>' : '');
   hud.innerHTML = line.replace(/^\s+|\s+$/g, '').replace(/^\n/, '');
-  hud.style.bottom = `${dashCanvas.clientHeight + 8}px`;
-  // The balloon over the radio: the call in hand, and what was last said.
-  const lines: string[] = [];
-  if (call) lines.push(`<span class="call">${callBalloon()}</span>`);
-  // The offer itself is already the call's line.
-  if (radio.time > 0 && !(call?.phase === 'offered' && radio.text.startsWith('Central: ' + CALL_TEXT[call.kind]))) lines.push(said(radio.text));
-  balloon.innerHTML = lines.join('');
+  hud.style.bottom = `${floorHeight() + 8}px`;
+  // The balloon: a word to the player that did not come by radio (that is drawRadio's).
+  const words = radio.time > 0 ? said(radio.text) : '';
+  balloon.innerHTML = words;
   const anchor = dash.radioAnchor();
   // On foot there is no dash to hang from: inside the screen, clear of the status line; and always
   // above whoever is talking.
@@ -10240,11 +12242,23 @@ function drawHud(): void {
   // went behind it (owner, 22/12). The tail still points at the radio when it can.
   const clear = !onFoot && playerAboard ? innerWidth / 2 + BALLOON_CLEAR : 0;
   balloon.style.maxWidth = clear ? `${Math.min(420, innerWidth - clear - 14)}px` : '';
-  const width = lines.length ? balloon.offsetWidth : 0;
+  const width = words ? balloon.offsetWidth : 0;
   const tail = clear && width ? Math.max(0.08, Math.min(0.9, (anchor - clear) / width)) : 0.7;
   balloon.style.setProperty('--tail', `${tail * 100}%`);
   balloon.style.left = `${clear ? clear + tail * width : Math.max(anchor, width * 0.7 + 14)}px`;
-  balloon.style.bottom = `${dashCanvas.clientHeight + (talk.open ? 214 : onFoot ? 54 : 14)}px`;
+  balloon.style.bottom = `${floorHeight() + (talk.live ? 214 : onFoot || !playerAboard ? 54 : 14)}px`;
+}
+
+/** What else stands in the top left corner: the clipboard, the racha's board, the works' catalogue. */
+const CORNER = ['#orders', '#catalog'].map((id) => document.querySelector(id)!).concat(rachaPanel);
+
+/** The radio's panel, clear of those and of the status line above the dash. */
+function drawRadio(): void {
+  const desk = terminal.open && !!(act || act2);
+  const covered = menu.open || papersOpen || shiftReport.open || (screenOpen() && !desk);
+  const status = hud.getBoundingClientRect();
+  const floor = (status.height ? status.top : innerHeight - floorHeight()) - 10;
+  radioLog.draw(!covered, call ? callPanel() : '', talk.open && !talk.live, CORNER, floor, desk);
 }
 
 // --- loop
@@ -10260,7 +12274,9 @@ function screenOpen(): boolean {
 function tick(dt: number): void {
   // The game waits while the officer reads the papers, the shift's report, the map or a menu.
   if (papersOpen || shiftReport.open || menu.open || screenOpen()) {
-    audio?.setQuiet(true);
+    holdMouse();
+    footHud.draw(null);
+    audio?.setQuiet(true, terminal.open && !!(act || act2));
     score?.update(mood());
     markMap();
     // At the desk the captain still talks, and the PC's orders are ticked off.
@@ -10269,7 +12285,10 @@ function tick(dt: number): void {
       actTick(dt);
     }
     talk.hide(!(terminal.open && (act || act2)));
-    if (drawing) drawOrders();
+    if (drawing) {
+      drawOrders();
+      drawRadio();
+    }
     // Behind the title, the view circles the post slowly.
     if (menu.open && titleOrbit) {
       titleAngle += dt * 0.06;
@@ -10277,8 +12296,9 @@ function tick(dt: number): void {
       view.camera.position.set(here.x + Math.sin(titleAngle) * 26, 15, here.z + Math.cos(titleAngle) * 26);
       view.camera.lookAt(here.x, 1, here.z);
     }
-    if (menu.picking !== null) carPicker.draw(dt, menu.picking, window.innerWidth / window.innerHeight);
-    else renderer.render(scene, view.camera);
+    if (menu.picking) carPicker.draw(dt, menu.picking.racer, menu.picking.color, window.innerWidth / window.innerHeight);
+    else if (menu.open && titleOrbit) renderer.render(scene, view.camera);
+    else view.draw(renderer, scene);
     if (drawing) kitScreen.update(dt);
     return;
   }
@@ -10297,14 +12317,21 @@ function tick(dt: number): void {
       if (driver.tow.phase === 'leaving' && far > 220 && !driver.vehicle.wrecked) removeTow();
     } else if (driver.backup) {
       if (driver.backup.phase === 'leaving' && far > 220 && !driver.vehicle.wrecked) removeBackup();
+    } else if (driver.relief && !driver.vehicle.wrecked && driver.aboard) {
+      if (!racha && !driver.scene && far > 220) {
+        driver.vehicle.model.root.removeFromParent();
+        traffic = traffic.filter((other) => other !== driver);
+      }
     } else if (driver.patrol) {
       if (far > GONE) shelve(driver.patrol);
     } else if (far > GONE && !driver.call && driver !== smuggler) retire(driver);
   }
   drivePlayer(dt);
   rachaTick(dt);
+  roadScenes(dt);
   for (const driver of traffic) wearOut(driver, dt);
   for (const driver of traffic) driveTraffic(driver);
+  holdMouse();
   const steps = Math.max(1, Math.ceil(dt / SUBSTEP));
   for (let index = 0; index < steps; index += 1) physics(dt / steps);
   people(dt);
@@ -10319,6 +12346,9 @@ function tick(dt: number): void {
   rescue(dt);
   backupTick(dt);
   calling(dt);
+  gunfight.update(dt);
+  heistTick(dt);
+  jobsTick(dt);
   guiding(dt);
   patrolling(dt);
   towing(dt);
@@ -10328,6 +12358,7 @@ function tick(dt: number): void {
   witnessCall(dt);
   towUpdate(dt);
   radio.time = Math.max(0, radio.time - dt);
+  radioLog.update(dt);
   refuel(dt);
   cattle(dt);
   fireUpdate(dt);
@@ -10339,6 +12370,7 @@ function tick(dt: number): void {
     // Past the fog's end nobody sees it.
     v.model.root.visible = Math.hypot(v.x - eye.x, v.z - eye.z) < 170;
   }
+  ridersInside(dt);
   beacons(dt);
   blitz();
   partnerWork(dt);
@@ -10348,7 +12380,7 @@ function tick(dt: number): void {
   actTick(dt);
   act2Tick(dt);
   streetRace(dt);
-  talk.update(dt, dashCanvas.style.display === 'none' ? 34 : dashCanvas.clientHeight, drawing);
+  talk.update(dt, dashCanvas.style.display === 'none' ? Math.max(34, footHud.height + 34) : dashCanvas.clientHeight, drawing);
   vehicleLights();
   fadeRoofs(dt);
   visuals(dt, frames);
@@ -10363,26 +12395,26 @@ function tick(dt: number): void {
     view.update(dt, aftermath.focus().clone().add(lookAround), new THREE.Vector3(), track.heading(player.trackIndex) + (way < 0 ? Math.PI : 0), true);
   }
   else if (onFoot) {
-    // Owner, 21/12: on foot too the view comes round behind him, or the places can't be seen. He
-    // walks toward the mouse, so a view that turned with him would turn the cursor's spot too and
-    // walk him in circles: it only follows while he heads up the screen, and then gently, like
-    // steering (the cursor a little right of ahead turns the view a little right). Walking
-    // sideways or back, aiming or standing, the view holds.
-    const pace = Math.hypot(onFoot.vx, onFoot.vz);
-    const going = Math.atan2(onFoot.vx, onFoot.vz);
-    const off = Math.atan2(Math.sin(going - view.heading), Math.cos(going - view.heading));
-    const ahead = pace > 1.2 && Math.abs(off) < 0.5 && !armed && !riding && !onFoot.down;
-    view.update(dt, footFocus(), new THREE.Vector3(onFoot.vx, 0, onFoot.vz), ahead ? going : null, true, 0.25);
+    const feet = new THREE.Vector3(onFoot.x, 0, onFoot.z);
+    if (behindOfficer()) view.behind(dt, feet, onFoot.heading, onFoot.crouch, aimReach(), footSpace(onFoot));
+    // Hurt on the ground, or up in the tow truck's cab: from above.
+    else view.update(dt, feet, new THREE.Vector3(onFoot.vx, 0, onFoot.vz), null, true);
+    // Backed against a wall the camera is almost in his cap.
+    if (!riding) onFoot.figure.visible = view.gap > 0.8;
   }
   else {
     const decel = Math.max(0, -player.ax - 3);
     if (decel > 0 && player.forwardSpeed > 3) view.surge(Math.sin(player.heading) * decel * 0.35, Math.cos(player.heading) * decel * 0.35);
     view.update(dt, new THREE.Vector3(player.x, 0, player.z), new THREE.Vector3(player.vx, 0, player.vz), player.heading);
   }
+  // After the view, or they would trail behind it.
+  sights(dt);
   sound(dt);
   if (drawing) {
+    drawFootHud();
     drawHud();
     drawOrders();
+    drawRadio();
     // Out of the car there is no glass to see through.
     const inside = !onFoot && playerAboard;
     const dirt = inside ? thrownUp() : 0;
@@ -10391,7 +12423,7 @@ function tick(dt: number): void {
     markMap();
     drawDashboard(dt);
     drawMirror(inside);
-    renderer.render(scene, view.camera);
+    view.draw(renderer, scene);
   }
   frames += 1;
 }
@@ -10404,15 +12436,27 @@ if (DEV_TOOLS) {
   testHooks = {
     /** What each vehicle does on the flat, or what it would do with other numbers (tests). */
     figures: (changes: Record<string, Partial<VehicleSpec>> = {}, awd = true): Record<string, Figures> =>
-      Object.fromEntries(RACERS.map((racer) => [racer.id, measure(racerModel(racer, RACHA_RED), { ...racer.spec(), ...changes[racer.id] }, awd)])),
+      Object.fromEntries(RACERS.map((racer) => [racer.id, measure(racerModel(racer, '#808080'), { ...racer.spec(), ...changes[racer.id] }, awd)])),
     /** Seconds to 60 km/h flat out on another surface or in the rain (tests). */
     pull: (surface: 'asphalt' | 'dirt' | 'grass', weather = 1, awd = true): Record<string, number | null> =>
-      Object.fromEntries(RACERS.map((racer) => [racer.id, pullAway(racerModel(racer, RACHA_RED), racer.spec(), surface, weather, awd)])),
+      Object.fromEntries(RACERS.map((racer) => [racer.id, pullAway(racerModel(racer, '#808080'), racer.spec(), surface, weather, awd)])),
     castShot,
+    aimShot,
+    hitName,
+    /** Tests: a hand on the mouse, bringing the sights to a point (its height is over its ground). */
+    aimAt: (at: { x: number; y: number; z: number }) => {
+      const on = lifted(new THREE.Vector3(at.x, at.y, at.z)).project(view.camera);
+      // Behind the camera it comes out mirrored; far off the screen, a step at a time.
+      if (on.z > 1) on.multiplyScalar(-9);
+      on.clampScalar(-1, 1);
+      view.look(((on.x - view.aim.x) * innerWidth) / 2, (-(on.y - view.aim.y) * innerHeight) / 2);
+    },
     shotAt,
     /** The dashboard, or a motorcycle's handlebars, and what it last showed (tools/playtest/bars.js). */
     dash,
     dashState: () => dash.shown,
+    footHud,
+    pocket,
     /** The officers' equipment and skills (tools/playtest/kit.js). */
     kit: {
       open: openKit,
@@ -10483,6 +12527,8 @@ if (DEV_TOOLS) {
       },
     },
     schedule,
+    team,
+    affairs: { review: () => affairs(), act: affairsAct, pocket: (amount: number) => pocketCash(me, amount, 'bribe') },
     /** The campaign's second act: the works, the cases, the box truck. */
     act2: {
       get now() {
@@ -10501,6 +12547,29 @@ if (DEV_TOOLS) {
       news: applyNews,
       goHome,
       sede: sedeRaised,
+    },
+    /** The robberies: offers one now (tests), the one under way and who is shooting. */
+    heist: {
+      offer: offerCall,
+      get now() {
+        return heist;
+      },
+      fight: gunfight,
+      cuff,
+      strike: strikeOfficer,
+    },
+    /** The special jobs: the pay phone, the getaway and the helicopter. */
+    jobs: {
+      state: jobs,
+      phones: payPhones,
+      open: jobOpen,
+      use: usePhone,
+      get getaway() {
+        return getaway;
+      },
+      get helicopter() {
+        return helicopter;
+      },
     },
     /** The illegal race on the highway: sends one now, and what became of it. */
     street: {
@@ -10624,6 +12693,7 @@ if (DEV_TOOLS) {
     /** Offers a call from the Central now. */
     offerCall,
     answerCall,
+    stageCall,
     get walkers() {
       return walkers;
     },
@@ -10638,6 +12708,7 @@ if (DEV_TOOLS) {
     },
     crossing: CROSSING,
     crashLog,
+    carPicker,
     /** A hard knock on the nose, as if it had hit something (tests). */
     crash(v: Vehicle, deltaV: number): void {
       const [sin, cos] = [Math.sin(v.heading), Math.cos(v.heading)];
@@ -10680,6 +12751,8 @@ if (DEV_TOOLS) {
     get closure() {
       return closure;
     },
+    insideOf: (v: Vehicle) => insideOf(v, driverOf(v)),
+    crewCast: whoRides,
     get towTruck() {
       return towTruck;
     },
@@ -10735,8 +12808,14 @@ await loadStep('Montando o posto...', 0.8, 0.5);
 const fresh = switches;
 const newMode = sessionStorage.getItem('tresvias.newMode');
 sessionStorage.removeItem('tresvias.newMode');
-const rachaCar = newMode === 'racha' ? sessionStorage.getItem('tresvias.rachaCar') : switches.get('racha') ?? null;
-if (newMode === 'livre' || fresh.has('livre') || fresh.has('obras') || rachaCar) gameMode = 'livre';
+// ?racha=<id>, for another rival &rival=<id>, and &nivel=facil|normal|dificil: for the tests.
+const rachaChoice = newMode === 'racha' || switches.has('racha') ? loadChoice(RACERS.map((racer) => racer.id)) : null;
+if (rachaChoice && newMode !== 'racha') {
+  rachaChoice.mine.car = switches.get('racha') ?? rachaChoice.mine.car;
+  rachaChoice.rival.car = switches.get('rival');
+  rachaChoice.level = LEVELS.find((level) => level === switches.get('nivel')) ?? rachaChoice.level;
+}
+if (newMode === 'livre' || fresh.has('livre') || fresh.has('obras') || rachaChoice) gameMode = 'livre';
 // A new campaign opens on the first act; ?debug and ?hora keep the bare post, unless ?ato=1 asks for it.
 if (switches.get('ato') === '1' || (gameMode === 'campanha' && !fresh.has('debug') && !fresh.has('hora') && !fresh.has('ato'))) {
   gameMode = 'campanha';
@@ -10758,7 +12837,7 @@ if (switches.get('ato') === '2') {
   nightShift = false;
   shiftLeft = 12;
 }
-if (!fresh.has('hora') && !fresh.has('novo') && !fresh.has('ato') && !fresh.has('obras') && !rachaCar) loadGame();
+if (!fresh.has('hora') && !fresh.has('novo') && !fresh.has('ato') && !fresh.has('obras') && !rachaChoice) loadGame();
 // While the campaign is closed (the public alpha), every game is free play.
 if (!CAMPAIGN_OPEN) {
   gameMode = 'livre';
@@ -10786,7 +12865,7 @@ spawnParked();
 startOnFoot();
 yardStart();
 openAct();
-if (rachaCar) startRacha(rachaCar);
+if (rachaChoice) startRacha(rachaChoice);
 // The title screen, unless the address is a test (?debug, ?hora, ?novo) or "new game" just reloaded.
 const skipTitle = fresh.has('debug') || fresh.has('obras') || fresh.has('hora') || fresh.has('ato') || fresh.has('novo') || sessionStorage.getItem('tresvias.skipTitle') === '1';
 sessionStorage.removeItem('tresvias.skipTitle');
@@ -10795,8 +12874,16 @@ if (!skipTitle) {
   menu.showTitle();
 }
 if (act) takeTurn(act.begin(facts()));
+// ?assalto=forte or carga (tests): the Central calls about one near by, straight away.
+const robbery = switches.get('assalto');
+if (robbery === 'forte' || robbery === 'carga') offerCall(robbery);
+// ?missao=perseguicao: the special chase, straight away; ?missao=fuga: beside a station's pay phone.
+if (switches.get('missao') === 'perseguicao') offerCall('banco');
+if (switches.get('missao') === 'fuga') toPhone();
 if (sessionStorage.getItem('tresvias.promoted') || switches.get('ato') === '2') {
   sessionStorage.removeItem('tresvias.promoted');
+  if (me.conduct > 0.15) captainSays(['Ficha limpa, sargento. O senhor recusou o que muita gente aceita, e isso eu não esqueço.'], true);
+  else if (me.conduct < -0.15) captainSays(['Ouvi umas histórias de cafezinho, sargento. Lá o senhor manda sozinho, mas a corregedoria também lê os papéis.'], true);
   captainSays(['Então é aí, chefe: km 15 da RE-34. Uma guarita, um rádio e muito mato. O resto o senhor constrói.', 'O PC está na guarita, com a obra da sede para aprovar. Boa sorte.'], true);
 }
 // The first frames are the slow ones (every shader is compiled), so they are drawn behind the

@@ -114,7 +114,7 @@ export function wearKit(figure: THREE.Group, kit: Kit, inHand: WeaponKind | null
   const key = `${kit.long}|${kit.vest}|${kit.radio}|${kit.torch}|${inHand === kit.long}`;
   if (figure.userData.kit === key) return;
   figure.userData.kit = key;
-  const torso = figure.children[1] as THREE.Mesh<THREE.BoxGeometry>;
+  const torso = figure.children[1] as THREE.Mesh;
   const old = torso.getObjectByName('kit');
   old?.traverse((part) => {
     const mesh = part as THREE.Mesh;
@@ -126,7 +126,7 @@ export function wearKit(figure: THREE.Group, kit: Kit, inHand: WeaponKind | null
   const worn = new THREE.Group();
   worn.name = 'kit';
   torso.add(worn);
-  const width = torso.geometry.parameters.width;
+  const width = torso.userData.width as number;
   const front = kit.vest ? 0.17 : 0.135;
   if (kit.vest) {
     box(worn, width + 0.05, 0.42, 0.31, '#20252c', 0, -0.05, 0);

@@ -32,6 +32,9 @@ export interface Wreck {
   trapped: boolean;
 }
 
+/** What the police are called to: a vehicle, or the spot where somebody lies. */
+export type Crash = Pick<Vehicle, 'x' | 'z' | 'speed' | 'trackIndex'>;
+
 export interface Site {
   /** The road sample beside the wreck, the way its traffic runs, and how far across it lies. */
   index: number;
@@ -53,6 +56,10 @@ export interface AftermathHost {
   extract(vehicle: Vehicle): Victim | null;
   addWalker(walker: Walker): void;
   dropWalker(walker: Walker): void;
+  /** Hurt only lightly, this one gets up by himself (the player). */
+  mayRise(victim: Victim): boolean;
+  /** Not the scene's to see to. */
+  spared(victim: Victim): boolean;
   /** A patrol taken off the pursuit or the road for this. */
   enlist(unit: Unit): void;
   /** Patrols sent by the Central, from down the road. */
@@ -78,10 +85,16 @@ export interface AftermathHost {
   ambulanceBusy(): boolean;
   /** The medics are already lifting this one. */
   loading(victim: Victim): boolean;
+  /** No medic is at this one, so it may get up. */
+  canRecover(victim: Victim): boolean;
   callTow(): void;
+  /** The truck could not do it: it packs up and goes, so that the next wreck gets another. */
+  dismissTow(): void;
   towBusy(): boolean;
   /** Help still standing in the closed lane. */
   laneBusy(): boolean;
+  /** Near enough for the player to see it. */
+  inSight(vehicle: Vehicle): boolean;
   /** Takes a wreck off the road at once (the tow truck could not get to it). */
   scrap(vehicle: Vehicle): void;
   note(text: string): void;
@@ -174,9 +187,11 @@ export class Aftermath {
   private readonly eye = new THREE.Vector3();
   private look: { x: number; z: number } | null = null;
   private dt = 0;
+  /** Seconds since the morgue's van could be called. */
+  private waited = 0;
   private time = 0;
   /** A knock the officers were waiting for: the first wreck, whose rest sets the site. */
-  private first: Vehicle | null = null;
+  private first: Crash | null = null;
 
   constructor(private readonly host: AftermathHost) {}
 
@@ -185,7 +200,7 @@ export class Aftermath {
   }
 
   /** `units`: patrols already on the road that take it (they drive there by `drive`). */
-  begin(first: Vehicle, units: readonly Unit[], wanted: number): void {
+  begin(first: Crash, units: readonly Unit[], wanted: number): void {
     this.clear();
     this.first = first;
     this.eye.set(first.x, 0, first.z);
@@ -211,6 +226,11 @@ export class Aftermath {
 
   has(unit: Unit): boolean {
     return this.posts.some((post) => post.unit === unit);
+  }
+
+  /** Parked at the scene with its officers out working. */
+  left(unit: Unit): boolean {
+    return this.agents.length > 0 && this.posts.some((post) => post.unit === unit && post.out);
   }
 
   /** Someone who climbed out of a racing car: to be arrested. */
@@ -368,7 +388,7 @@ export class Aftermath {
     if (missing > 0) {
       this.take(host.reinforce(site, missing));
       host.note('Central: acidente na pista. Viaturas a caminho do local.');
-    } else host.note('Viatura: perseguição encerrada, os carros bateram. Vamos isolar o local.');
+    } else if (this.posts.length) host.note('Viatura: perseguição encerrada, os carros bateram. Vamos isolar o local.');
     this.line();
     for (let t = 0; t < 70 && !this.posts.some((post) => post.parked); t += this.dt) yield;
     this.status = 'Isolando o local e socorrendo';
@@ -376,7 +396,6 @@ export class Aftermath {
     this.closed = true;
 
     // The ambulance as soon as there is somebody for it; the morgue's van once the living are gone.
-    let waited = 0;
     let quiet = 0;
     for (let t = 0; t < 420; t += this.dt) {
       const wrecks = this.wrecks();
@@ -387,14 +406,7 @@ export class Aftermath {
       const here = this.casualties();
       const living = here.filter((victim) => victim.state !== 'dead');
       const dead = here.filter((victim) => victim.state === 'dead');
-      if (living.some((victim) => !victim.called)) host.callAmbulance('living');
-      else if (!living.length && !trapped && dead.length && !host.ambulanceBusy() && dead.every((victim) => this.tarps.has(victim))) {
-        waited += this.dt;
-        if (waited > 2) {
-          host.callAmbulance('dead');
-          waited = 0;
-        }
-      }
+      this.sendForHelp(trapped);
       this.status = burning
         ? 'Apagando o fogo'
         : trapped
@@ -406,7 +418,7 @@ export class Aftermath {
               : 'Isolando o local';
       const someone = living[0] ?? dead[0];
       this.look = burning || trapped || !someone ? this.centre() : { x: someone.figure.position.x, z: someone.figure.position.z };
-      const busy = burning || trapped || here.length > 0 || this.suspects.some((one) => this.near(one.walker)) || this.laid < this.spots.length;
+      const busy = burning || trapped || here.length > 0 || this.suspects.some((one) => this.near(one.walker)) || (this.laid < this.spots.length && this.agents.length > 0);
       quiet = busy ? 0 : quiet + this.dt;
       if (quiet > 1.5) break;
       yield;
@@ -418,16 +430,42 @@ export class Aftermath {
       const next = this.wrecks()[0];
       if (!next) break;
       const before = this.wrecks().length;
+      // With nobody there to watch it, it takes no longer than it has to.
+      if (!host.inSight(next.vehicle) && !host.towBusy()) {
+        yield* this.pause(12);
+        if (!host.inSight(next.vehicle)) host.scrap(next.vehicle);
+        this.tally.towed += 1;
+        continue;
+      }
       for (let t = 0; t < 60 && host.towBusy(); t += this.dt) yield;
       host.callTow();
+      let again = 0;
       for (let t = 0; t < 110 && this.wrecks().length >= before; t += this.dt) {
         this.look = next.vehicle;
+        // An officer may be hurt while they work.
+        this.sendForHelp(false);
+        // Hit on its way: another one sets off at once.
+        again = host.towBusy() ? 0 : again + this.dt;
+        if (again > 3) {
+          host.callTow();
+          again = 0;
+        }
         yield;
       }
-      if (this.wrecks().length >= before) host.scrap(next.vehicle);
+      if (this.wrecks().length >= before) {
+        host.scrap(next.vehicle);
+        host.dismissTow();
+      }
       this.tally.towed += 1;
       // The load goes up onto the bed.
       for (let t = 0; t < 30 && (t < 7 || host.laneBusy()); t += this.dt) yield;
+    }
+
+    // Whoever was hurt meanwhile is not left lying there.
+    for (let t = 0; t < 120 && this.casualties().length > 0; t += this.dt) {
+      this.status = 'Socorrendo os feridos';
+      this.sendForHelp(false);
+      yield;
     }
 
     this.look = this.centre();
@@ -445,7 +483,7 @@ export class Aftermath {
     this.cones = [];
     host.openLane();
     this.closed = false;
-    host.note('Central: pista liberada na RE-34. Bom serviço.');
+    host.note('Central: pista liberada. Bom serviço.');
 
     this.status = 'Pista liberada';
     this.phase = 'leave';
@@ -462,6 +500,21 @@ export class Aftermath {
     const count = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
     this.status = `Pista liberada · ${count(host.casualties.rescued, 'socorrido', 'socorridos')} · ${count(dead, 'morto', 'mortos')} · ${count(arrested, 'preso', 'presos')} · ${count(towed, 'carro guinchado', 'carros guinchados')}`;
     this.finished = true;
+  }
+
+  /** The ambulance for the living; once they are gone, the morgue's van for the dead, covered first. */
+  private sendForHelp(trapped: boolean): void {
+    const { host } = this;
+    const here = this.casualties();
+    const living = here.filter((victim) => victim.state !== 'dead');
+    // The light ones are seen to by the officers, when there are any.
+    if (living.some((victim) => !victim.called && (victim.serious || !this.agents.length))) return host.callAmbulance('living');
+    const dead = here.filter((victim) => victim.state === 'dead');
+    const ready = !living.length && !trapped && dead.length > 0 && !host.ambulanceBusy() && (!this.agents.length || dead.every((victim) => this.tarps.has(victim)));
+    this.waited = ready ? this.waited + this.dt : 0;
+    if (this.waited < 2) return;
+    host.callAmbulance('dead');
+    this.waited = 0;
   }
 
   private fixSite(): void {
@@ -483,8 +536,8 @@ export class Aftermath {
   }
 
   private casualties(): Victim[] {
-    // Thrown out at full speed, they lie a good way on.
-    return this.host.casualties.waiting().filter((victim) => distance(victim.figure.position, this.centre()) < REACH * 1.5);
+    // Thrown out at full speed, they lie a good way on (one at 139 m was left on the road).
+    return this.host.casualties.waiting().filter((victim) => !this.host.spared(victim) && distance(victim.figure.position, this.centre()) < REACH * 2);
   }
 
   /** Torn-off parts and the like, on the road or just off it; not the cones, not people. */
@@ -506,7 +559,7 @@ export class Aftermath {
     this.dt = dt;
     this.time += dt;
     // Whoever lies here stays for the ambulance: nobody gets up and walks off.
-    for (const victim of this.casualties()) if (victim.state === 'down' && !victim.serious) victim.timer = Math.max(victim.timer, 5);
+    for (const victim of this.casualties()) if (victim.state === 'down' && !victim.serious && !victim.recovered && !this.host.mayRise(victim)) victim.timer = Math.max(victim.timer, 5);
     if (this.site) {
       this.parking();
       this.getOut();
@@ -680,6 +733,11 @@ export class Aftermath {
       this.host.casualties.giveAid(victim, this.dt);
       yield;
     }
+    // A light one needs no hospital.
+    if (victim.state === 'stable' && !victim.serious && this.host.canRecover(victim)) {
+      yield* this.pause(1.5);
+      if (victim.state === 'stable' && this.host.canRecover(victim)) this.host.casualties.recover(victim);
+    }
     // Stays by them until the medics take over.
     for (let t = 0; t < 40 && victim.state === 'stable' && !this.host.loading(victim); t += this.dt) yield;
     walker.crouch = false;
@@ -693,6 +751,7 @@ export class Aftermath {
     walker.crouch = true;
     yield* this.pause(2);
     if (victim.state === 'dead') {
+      this.host.casualties.takeOut(victim);
       const cover = bodyCover();
       cover.position.set(at.x, 0, at.z);
       cover.rotation.y = victim.figure.rotation.y;
@@ -782,7 +841,9 @@ export class Aftermath {
     const spot = track.offset(from, site.direction * (layout.edge(from, site.direction) + 3.8));
     yield* this.walk(agent, () => spot, 0.8, true, 25);
     agent.pose = 'flag';
-    while (this.closed && this.phase !== 'cones') {
+    // Alone, the officer has the rest to see to first.
+    const alone = (): boolean => this.agents.length === 1 && this.phase === 'work' && (this.laid < this.spots.length || this.casualties().some((victim) => victim.state === 'down' || (victim.state === 'dead' && !this.tarps.has(victim))));
+    while (this.closed && this.phase !== 'cones' && !alone()) {
       agent.walker.heading = track.heading(from) + (site.direction > 0 ? Math.PI : 0);
       yield;
     }

@@ -43,5 +43,5 @@ console.log(name, JSON.stringify({ ...out, errors: errors.slice(0, 5) }));
 ws.send(JSON.stringify({ id: ++id, method: 'Browser.close' }));
 await wait(800);
 chrome.kill(); await wait(500);
-try { rmSync(profile, { recursive: true, force: true }); } catch {}
+try { rmSync(profile, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 }); } catch {}
 process.exit(0);

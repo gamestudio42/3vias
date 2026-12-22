@@ -69,7 +69,7 @@ export const PATROL_UTILITY: VehicleSpec = {
   final: 3.42,
   tyre: 0.36,
   brake: 17500,
-  drag: 0.75,
+  drag: 0.67,
   grip: 1.06,
   tough: 1.5,
   maxSteer: 0.6,
@@ -82,6 +82,7 @@ export const PATROL_UTILITY: VehicleSpec = {
  * among the newer ones the patrol pulls away best, the saloon runs fastest, the compact holds
  * and stops best; among the old ones the wagon, the notchback and the beetle, in that order.
  * The heavy ones sit under both curves.
+ * Top speeds follow the period's figures (owner, 22/12), within a few km/h where one was found.
  */
 export const CAR: VehicleSpec = {
   mass: 1000,
@@ -97,7 +98,7 @@ export const CAR: VehicleSpec = {
   final: 4.3,
   tyre: 0.3,
   brake: 10500,
-  drag: 0.71,
+  drag: 0.66,
   grip: 1.04,
   maxSteer: 0.62,
 };
@@ -123,7 +124,7 @@ export const BEETLE: VehicleSpec = {
   brake: 7200,
 };
 export const WAGON: VehicleSpec = { ...BEETLE, mass: 900, torque: 122, peakRpm: 2800, redline: 5000, final: 4.25, tyre: 0.31, drag: 0.7, grip: 0.86, brake: 6900 };
-export const NOTCH: VehicleSpec = { ...CAR, frontShare: 0.46, frontDrive: 0, mass: 950, torque: 98, gears: [3.6, 2.05, 1.33, 0.95], final: 3.9, tyre: 0.29, tough: 0.95, drag: 0.51, grip: 0.87, brake: 7300 };
+export const NOTCH: VehicleSpec = { ...CAR, frontShare: 0.46, frontDrive: 0, mass: 950, torque: 98, gears: [3.6, 2.05, 1.33, 0.95], final: 3.9, tyre: 0.29, tough: 0.95, drag: 0.475, grip: 0.87, brake: 7300 };
 
 /** The van: tall, a wall to the wind, the beetle's kind of engine geared down. */
 export const VAN: VehicleSpec = {
@@ -230,7 +231,7 @@ export const MOTO: VehicleSpec = {
   tyre: 0.3,
   brake: 1500,
   tough: 0.6,
-  drag: 0.3,
+  drag: 0.26,
   grip: 1.0,
   maxSteer: 0.42,
   inertiaScale: 3,
@@ -252,7 +253,7 @@ export const POLICE_MOTO: VehicleSpec = {
   tyre: 0.315,
   brake: 3150,
   tough: 0.75,
-  drag: 0.29,
+  drag: 0.24,
   grip: 1.04,
   tank: 22,
   ride: { cg: 0.92, reach: 0.22, tuck: 0.22, lift: 1.35, brace: 0.2 },

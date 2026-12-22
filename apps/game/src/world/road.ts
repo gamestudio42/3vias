@@ -100,13 +100,46 @@ export interface Collider {
 /** The side of the ground's squares, m. */
 export const GROUND = 9;
 
+/** How far under the ground its veil runs, m: more than the paint and the road ever stray from it. */
+const VEIL = 1.6;
+
 /** The ground: it follows the listener's eye, so the region needs no plane 20 km wide. */
 export function buildGround(): THREE.Mesh {
   // Fine enough to show the hills; past the fog's end there is none.
   const ground = new THREE.Mesh(new THREE.PlaneGeometry(GROUND * 48, GROUND * 48, 48, 48).rotateX(-Math.PI / 2), groundMaterial('#5f6b3c'));
   ground.position.y = -0.3;
   ground.frustumCulled = false;
+  // What lies on it goes by order alone and would show through the hills, now that the view comes
+  // down to the officer's back (owner, 22/12). So the ground's own depth is wiped once it is drawn,
+  // and an unseen copy a little lower takes its place: it hides what is behind a hill, and nothing
+  // that is on it.
+  const material = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });
+  material.colorWrite = false;
+  material.depthWrite = true;
+  const veil = new THREE.Mesh(ground.geometry.clone(), onLand(material));
+  veil.name = 'veil';
+  veil.position.y = -VEIL;
+  veil.frustumCulled = false;
+  veil.onBeforeRender = (renderer) => {
+    renderer.state.buffers.depth.setMask(true);
+    renderer.clearDepth();
+  };
+  ground.add(flatLayer(veil, 0.05));
   return flatLayer(ground, 0);
+}
+
+/** Lets the veil down under the ways that go beneath the road, which are seen from above. */
+export function dipVeil(ground: THREE.Mesh, track: Track): void {
+  const veil = ground.getObjectByName('veil') as THREE.Mesh;
+  const position = veil.geometry.getAttribute('position') as THREE.BufferAttribute;
+  const { x, z } = ground.position;
+  const half = GROUND * 24;
+  const low = track.ramps.flatMap(({ points }) => points.filter((p, n) => n % 4 === 0 && p.height < -0.1 && Math.abs(p.x - x) < half + 20 && Math.abs(p.z - z) < half + 20));
+  for (let n = 0; n < position.count; n += 1) {
+    const [px, pz] = [position.getX(n) + x, position.getZ(n) + z];
+    position.setY(n, low.some((p) => Math.hypot(p.x - px, p.z - pz) < 18) ? -9 : 0);
+  }
+  position.needsUpdate = true;
 }
 
 /** A piece of road with its paint and roadside, and what a vehicle can hit there. */
@@ -578,6 +611,23 @@ export function services(track: Track): Service[] {
   const names = { police: 'Posto PRB', former: 'Posto PRB', station: 'Posto', tyres: 'Borracharia' };
   return places().map((place) => ({ metre: placeAt(track, place), side: place.side, name: names[place.kind] }));
 }
+/** From the road's edge to the petrol stations' pay phone, beside the snack bar, and to the spot where a car can wait. */
+const PHONE = { out: 17.2, along: 7.2 };
+const YARD = { out: 14.5, along: 12.5 };
+/** The pay phones, one at each petrol station (owner, 22/12), with the yard's free spot. */
+export function phones(track: Track): { x: number; z: number; index: number; side: 1 | -1; yard: { x: number; z: number; heading: number } }[] {
+  return places()
+    .filter((place) => place.kind === 'station')
+    .map((place) => {
+      const metre = placeAt(track, place);
+      const wider = track.layout.edge(metre, place.side) - LANE_WIDTH;
+      const at = ({ out, along }: { out: number; along: number }): { x: number; z: number } => {
+        const p = track.offset(metre, place.side * (LANE_WIDTH + SHOULDER + out + wider));
+        return { x: p.x + track.tx(metre) * along, z: p.z + track.tz(metre) * along };
+      };
+      return { ...at(PHONE), index: metre, side: place.side as 1 | -1, yard: { ...at(YARD), heading: track.heading(metre) + (place.side < 0 ? Math.PI : 0) } };
+    });
+}
 /** Level ground for what is built by the road. */
 export function pads(track: Track): { index: number; radius: number }[] {
   return places().map((place) => ({ index: placeAt(track, place), radius: Math.hypot(place.half, place.depth) }));
@@ -737,7 +787,27 @@ function fuelStation(track: Track, metre: number, side: number, colliders: Colli
     onWall(2.4, 1.1, '#3e6270', along, 1.55, 0.07);
   }
   sign(group, at(wallAt - 0.1, 0), 2.75, heading, side, 'LANCHONETE', '#2a8a4a', 5);
+  payPhone(group, at(LANE_WIDTH + SHOULDER + PHONE.out, PHONE.along), heading, side);
   return group;
+}
+
+/** The "orelhão": the big egg-shaped hood on its post, open to the road, with the phone inside. */
+function payPhone(group: THREE.Group, spot: THREE.Vector3, heading: number, side: number): void {
+  const booth = new THREE.Group();
+  const post = new THREE.Mesh(new THREE.BoxGeometry(0.16, 1.5, 0.16), ps1Material('#6a6e72'));
+  post.position.set(0, 0.75, 0.3);
+  const hood = new THREE.Mesh(new THREE.SphereGeometry(0.85, 10, 8, Math.PI * 0.86, Math.PI * 1.28), new THREE.MeshLambertMaterial({ color: '#e8792a', side: THREE.DoubleSide }));
+  onLand(hood.material as THREE.MeshLambertMaterial);
+  hood.scale.set(1, 1.15, 1);
+  hood.position.y = 1.95;
+  const box = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.62, 0.22), ps1Material('#2a4a8a'));
+  box.position.set(0, 1.75, 0.32);
+  const pad = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.08, 1.7), ps1Material('#b8b4a8'));
+  pad.position.y = 0.04;
+  booth.add(post, hood, box, pad);
+  booth.position.copy(spot);
+  booth.rotation.y = heading + (side * Math.PI) / 2;
+  group.add(booth);
 }
 
 /** Thin plates on a building's front wall, `lateral` out from the road: doors, frames and panes. */

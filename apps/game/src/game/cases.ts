@@ -42,6 +42,11 @@ export interface Effects {
   morale?: number;
   conduct?: number;
   warning?: boolean;
+  /** To the own cash of whoever made the deal; negative, returned. */
+  envelope?: number;
+  /** Whoever made the deal owned up, or is suspected more. */
+  confessed?: boolean;
+  suspicion?: number;
 }
 
 export interface News {
@@ -74,6 +79,8 @@ export interface CasesSave {
   lastPass: number;
   envelope: number;
   envelopes: number;
+  /** Who made the deal, by name. */
+  taker?: string;
   truth: Truth;
   tailed: boolean;
   away: [number, number] | null;
@@ -223,7 +230,7 @@ export class Cases {
   }
 
   /** What was decided at the driver's window. */
-  stopped(day: number, how: 'held' | 'released' | 'bribe'): News[] {
+  stopped(day: number, how: 'held' | 'released' | 'bribe', by = ''): News[] {
     if (!this.at('rota', 'boato', 'vigia', 'galpao', 'acerto')) return [];
     this.state.lastPass = day;
     if (how === 'held') {
@@ -240,8 +247,9 @@ export class Cases {
     if (how === 'bribe') {
       this.state.envelope = day;
       this.state.envelopes = 1;
+      this.state.taker = by;
       this.go('rota', 'acerto', day, `Acerto aceito: Cr$ ${ENVELOPE} mil por semana para ninguém ver o baú.`);
-      return [{ voice: 'motorista', lines: ['Assim que se conversa. Toda semana chega um envelope igual a esse.'], effects: { budget: ENVELOPE } }];
+      return [{ voice: 'motorista', lines: ['Assim que se conversa. Toda semana chega um envelope igual a esse.'], effects: { envelope: ENVELOPE } }];
     }
     this.go('rota', this.at('rota', 'acerto', 'galpao') ? this.state.cases.rota!.stage : 'vigia', day, 'Caminhão parado e liberado. A nota fala em peças, a carga não.');
     return [{ voice: 'motorista', lines: ['Obrigado, chefe. O pessoal do galpão vai saber que o senhor é gente boa.'] }];
@@ -253,6 +261,25 @@ export class Cases {
     this.state.lastPass = day;
     this.go('rota', 'galpao', day, `Seguido até perto de um galpão ${where}. No rádio PX ele avisou que ia descarregar.`);
     return [{ voice: 'capitao', lines: [`Um galpão ${where}. Aí está o ninho, sargento.`, 'Agora é papel: peça o mandado no PC. O juiz leva uma semana.'] }];
+  }
+
+  get taker(): string {
+    return this.state.taker ?? '';
+  }
+
+  /** Whoever took the envelopes owned up on the PC, or was taken away: no more of them. */
+  dealOver(name: string, day: number, jailed: boolean): void {
+    if (name !== this.taker || !this.at('rota', 'acerto', 'corregedoria')) return;
+    if (jailed) this.end('rota', day, 'ACERTO DESFEITO', 'A corregedoria prendeu quem recebia os envelopes. O baú mudou de estrada.');
+    else this.end('rota', day, 'CONFESSADO', 'Contado à corregedoria, com o dinheiro devolvido. O baú foi pego na divisa.');
+  }
+
+  /** The soldier of the second case is no longer on the team. */
+  soldierGone(day: number, why: string): void {
+    this.state.away = null;
+    this.state.tailed = false;
+    if (this.state.cases.soldado?.closed) return;
+    this.end('soldado', day, 'ENCERRADO', why);
   }
 
   // --- the soldier
@@ -336,7 +363,7 @@ export class Cases {
         return [{ voice: 'superintendente', lines: ['Sargento, a corregedoria recebeu uma carta sobre um baú azul e uns envelopes.', 'Responda por escrito, no PC. E pense bem no que vai escrever.'] }];
       }
       this.write('rota', day, `Chegou outro envelope: Cr$ ${ENVELOPE} mil.`);
-      return [{ voice: 'anonimo', lines: ['Deixei a encomenda na guarita, chefe. Igual à outra.'], effects: { budget: ENVELOPE, equipe: -2 } }];
+      return [{ voice: 'anonimo', lines: ['Deixei a encomenda na guarita, chefe. Igual à outra.'], effects: { envelope: ENVELOPE, equipe: -2 } }];
     }
     if (this.at('rota', 'corregedoria') && been >= 3) return this.answer(day, false);
     return [];
@@ -347,10 +374,10 @@ export class Cases {
     const paid = this.state.envelopes * ENVELOPE;
     if (honest) {
       this.end('rota', day, 'CONFESSADO', 'O senhor contou tudo e devolveu o dinheiro. O baú foi pego na divisa.');
-      return [{ voice: 'superintendente', lines: ['O senhor errou, mas contou. Com isso pegaram o baú na divisa.', `Os Cr$ ${paid} mil saem da verba do posto, e a sua ficha fica marcada.`], effects: { budget: -paid, superintendencia: -8, populacao: -3 } }];
+      return [{ voice: 'superintendente', lines: ['O senhor errou, mas contou. Com isso pegaram o baú na divisa.', `Os Cr$ ${paid} mil saem do seu bolso, e o que faltar, da verba do posto. A sua ficha fica marcada.`], effects: { confessed: true, superintendencia: -8, populacao: -3 } }];
     }
     this.end('rota', day, 'SUSPEITA', 'O senhor negou. A corregedoria não provou, mas não esqueceu. O baú mudou de estrada.');
-    return [{ voice: 'superintendente', lines: ['Não provaram nada, sargento. Mas ninguém aqui acreditou.'], effects: { superintendencia: -18, equipe: -8, populacao: -6 } }];
+    return [{ voice: 'superintendente', lines: ['Não provaram nada, sargento. Mas ninguém aqui acreditou.'], effects: { superintendencia: -18, equipe: -8, populacao: -6, suspicion: 0.3 } }];
   }
 
   private soldier(f: CaseFacts): News[] {

@@ -1,0 +1,33 @@
+// The sights go up and down (main.ts aimShot): a car's tyres, panes, body, over it and under it; the foot, the middle
+// and the top of a wall; the ground. ARG null, or a photo with SHOT=1: 'tyre', 'foot', 'over'. Add &perto for the near view.
+// node tools/playtest/run.mjs aim "?livre=1&novo=1" aim.js 60
+(async () => { const T = window.__tresvias, part = __ARG__, res = (window.result = []), V = T.view, K = T.track, g = T.gunfight; void g; window.requestAnimationFrame = () => 0;
+  if (location.search.includes('perto')) V.rigName = 'perto'; const real = T.renderer.render.bind(T.renderer); if (!part) T.renderer.render = () => {};
+  const log = (name, ok, more = '') => res.push(`${ok ? 'ok ' : 'FALHOU '}${name}${more !== '' ? ' · ' + more : ''}`), key = (code) => document.body.dispatchEvent(new KeyboardEvent('keydown', { code, bubbles: true }));
+  const spot = (o) => { o.updateWorldMatrix(true, true); const at = V.camera.position.clone(); if (o.geometry && !o.children.length) { o.geometry.computeBoundingBox(); o.geometry.boundingBox.getCenter(at); return o.localToWorld(at); } return o.getWorldPosition(at); };
+  let m, stay; const hold = (at, n = 70, draw = false) => { for (let k = 0; k < n; k += 1) { m.x = stay.x; m.z = stay.z; T.me.hurt = 0; T.aimAt(at); T.pump(1, 1 / 60, draw && k > n - 4); } return T.aimShot(80); };
+  const near = (e, at, by = 0.12) => Math.hypot(e.x - at.x, e.y - at.y, e.z - at.z) < by, num = (e) => [e.x, e.y, e.z].map((n) => n.toFixed(2)).join(' ');
+  try { m = T.onFoot; key('Digit1'); V.aimHeld = true;
+    if (part !== 'foot' && part !== 'over') { const d = T.player; m.x = d.x + Math.cos(d.heading) * (d.halfWidth + 0.7); m.z = d.z - Math.sin(d.heading) * (d.halfWidth + 0.7); T.getIn(); const i = 3000, p = K.offset(i, K.layout.edge(i, 1) + 3); d.place(p.x, p.z, K.heading(i), 0); d.trackIndex = i; T.stream.update(p.x, p.z, true); T.pump(60, 1 / 60, false); T.getOut(); m = T.onFoot; key('Digit1'); V.aimHeld = true;
+      const side = (far, ahead = 0) => ({ x: d.x + Math.cos(d.heading) * far + Math.sin(d.heading) * ahead, z: d.z - Math.sin(d.heading) * far + Math.cos(d.heading) * ahead });
+      const wheels = d.model.wheels.map((w, n) => [w, n]).filter(([w]) => w && w.position.x > 0);
+      if (part === 'tyre') { stay = side(8, 1); hold(spot(wheels[0][0]), 90, true); window.done = true; return; }
+      for (const far of [5, 9, 16]) { stay = side(far); V.heading = d.heading - Math.PI / 2; hold({ ...side(0), y: 0.8 }, 40); let bad = '';
+        for (const [w, n] of wheels) { const at = spot(w); let s = hold(at); /* Traffic going by in between: again once it has passed. */ for (let k = 0; k < 5 && s.hit.vehicle && s.hit.vehicle !== d; k += 1) s = hold(at); const name = T.hitName(s.hit); if (!/^pneu/.test(name)) bad += ` roda ${n}: ${name} ${num(s.end)}, queria ${num(at)}`; else if (far === 9) { const was = d.flat[n]; let k = 0; for (; k < 12 && !d.flat[n]; k += 1) { hold(at, 40); T.fire(); if (/RECARREGANDO/.test(document.querySelector('#foot').innerText)) hold(at, 160); } log(`fura o pneu ${n}`, !was && d.flat[n], `${k} tiros`); } }
+        log(`${far} m: mira nos pneus`, !bad, bad); const names = {}; for (const pane of d.model.windows) { const s = hold(spot(pane), 40); const name = T.hitName(s.hit); names[name] = (names[name] ?? 0) + 1; } log(`${far} m: vidros`, Object.keys(names).some((n) => /^vidro/.test(n)), JSON.stringify(names));
+        const body = hold({ ...side(d.halfWidth), y: 0.75 }); log(`${far} m: lataria`, body.hit.vehicle === d && body.end.y < 1.1, `${T.hitName(body.hit)} ${num(body.end)}`);
+        const up = hold({ ...side(0), y: d.model.roof + 0.8 }); log(`${far} m: por cima do carro passa`, up.hit.vehicle !== d, `${T.hitName(up.hit)} a ${Math.hypot(up.end.x - m.x, up.end.z - m.z).toFixed(0)} m`);
+        const at = { ...side(d.halfWidth + 1.2), y: 0.02 }, low = hold(at); log(`${far} m: chão antes do carro`, !low.hit.vehicle && near(low.end, at, 0.3), num(low.end)); }
+      const t = performance.now(); for (let k = 0; k < 200; k += 1) T.aimShot(80); log('custo', true, `${((performance.now() - t) / 200).toFixed(2)} ms por mira`);
+      // Free over the screen, and only then the view turns.
+      stay = side(9); hold({ ...side(0), y: 0.8 }); V.aim.set(0, 0); const h = V.heading; V.look(60, 0); log('o cursor anda sem girar a câmera', V.heading === h && V.aim.x > 0.05); V.look(3000, 0); log('no limite a câmera gira', V.heading < h - 0.3, V.aim.x.toFixed(2)); V.look(-3000, 0);
+      V.look(0, -9000); T.pump(20, 1 / 60, false); log('olha para cima', V.aimLine().direction.y > 0.3, V.aimLine().direction.y.toFixed(2)); V.look(0, 9000); T.pump(60, 1 / 60, false); log('e para o chão', V.aimLine().direction.y < -0.7 && V.camera.position.y < 12); V.aimHeld = false; V.look(200, 0); T.pump(90, 1 / 60, false); log('soltando, a mira volta ao meio', V.aim.length() < 0.01);
+      V.aimHeld = true; }
+    if (part !== 'tyre') { m = T.onFoot; const b = T.base; let found = null; const room = b.rooms.find((r) => r.kind === 'garagem') ?? b.rooms[0]; void room; const from0 = part ? { x: m.x, z: m.z } : null;
+      if (!from0) { const p = T.sede.at(0, 40); T.stream.update(p.x, p.z, true); }
+      const p0 = T.sede.at(0, 30); const c = from0 ?? p0; for (let r = 0; r < 30 && !found; r += 5) for (let q = 0; q < 8 && !found; q += 1) for (let a = 0; a < 6.28 && !found; a += 0.2) { const o = { x: c.x + Math.sin(q * 0.785) * r, z: c.z + Math.cos(q * 0.785) * r }; const w = b.wallAlong(o, Math.sin(a), Math.cos(a), 14); const beside = [-0.2, 0.2].map((e) => b.wallAlong(o, Math.sin(a + e), Math.cos(a + e), 16)); if (w && w > 6 && beside.every((n) => n && Math.abs(n - w) < 1)) found = { o, a, w }; }
+      if (!found) log('muro do posto', false, 'nenhum por perto'); else { stay = found.o; const [s, k] = [Math.sin(found.a), Math.cos(found.a)]; V.heading = found.a; const at = (y, more = 0) => ({ x: stay.x + s * (found.w - 0.1 + more), y, z: stay.z + k * (found.w - 0.1 + more) });
+        if (part) { hold(at(part === 'foot' ? 0.25 : 3.2), 90, true); window.done = true; return; }
+        for (const [name, y] of [['pé do muro', 0.25], ['meio do muro', 1.4], ['alto do muro', 2.6]]) { const e = hold(at(y)); log(name, e.hit.solid && Math.abs(e.end.y - y) < 0.3, `${T.hitName(e.hit)} ${num(e.end)}, a ${found.w.toFixed(1)} m`); }
+        const over = hold(at(3.4)); log('por cima do muro passa', Math.hypot(over.end.x - stay.x, over.end.z - stay.z) > found.w + 1, `${T.hitName(over.hit)} ${num(over.end)}`); } }
+  } catch (e) { res.push('ERRO ' + e.stack); } void real; window.done = true; })();

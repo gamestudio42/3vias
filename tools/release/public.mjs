@@ -43,7 +43,8 @@ const dir = mkdtempSync(join(tmpdir(), 'tresvias-public-'));
 const env = { GIT_INDEX_FILE: join(dir, 'index') };
 try {
   git(['read-tree', source], env);
-  git(['rm', '-r', '--cached', '--quiet', '--ignore-unmatch', '--', ...INTERNAL], env);
+  // -f: the source may not be the branch checked out; only the index above is touched.
+  git(['rm', '-r', '-f', '--cached', '--quiet', '--ignore-unmatch', '--', ...INTERNAL], env);
   const tree = git(['write-tree'], env);
   let parent = '';
   try {

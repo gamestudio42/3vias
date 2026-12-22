@@ -650,8 +650,14 @@ export class Base {
   wallAlong(from: { x: number; z: number }, dx: number, dz: number, range: number): number | null {
     if (!this.rooms.length && !this.foreman) return null;
     let last = this.cellOf(from.x, from.z);
-    for (let d = 0.2; d < range; d += 0.2) {
+    // In strides, and by the inch where one crosses into another square: corners count.
+    for (let d = 0.2, fine = 0; d < range; d += fine > 0 ? 0.02 : 0.2, fine -= 1) {
       const now = this.cellOf(from.x + dx * d, from.z + dz * d);
+      if (fine <= 0 && (now.i !== last.i || now.j !== last.j)) {
+        d -= 0.2;
+        fine = 11;
+        continue;
+      }
       if (now.i !== last.i) {
         const kind = this.barrier(`a${Math.max(now.i, last.i)},${last.j}`);
         if (kind === 'wall' || (kind === 'door' && !this.passable(`a${Math.max(now.i, last.i)},${last.j}`))) return d;

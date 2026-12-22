@@ -5,7 +5,8 @@ import { buildFigure } from '../game/effects';
 /**
  * Whoever is talking (owner, 21/12: "o retrato do policial em 3d falando e o balão de texto"):
  * the person's own 3D figure from the chest up, moving the head and the mouth, beside a speech
- * balloon that types itself out. By radio the picture is green and noisy, and says RÁDIO.
+ * balloon that types itself out. By radio the picture is green and noisy, and the whole of it
+ * goes to the radio's panel in the top left corner (ui/radioLog.ts; owner, 22/12).
  */
 export interface Speaker {
   name: string;
@@ -13,6 +14,8 @@ export interface Speaker {
   seed: string;
   shirt: string;
   radio: boolean;
+  /** Under the picture, in place of "AO VIVO". */
+  where?: string;
 }
 interface Line extends Speaker {
   text: string;
@@ -38,7 +41,19 @@ const STYLE = `
 #talk .say::before { content:''; position:absolute; left:-12px; bottom:16px; border:9px solid transparent; border-right-color:#1a1814; border-left:0 }
 #talk .say b { display:block; color:#22305a }
 #talk .say i { position:absolute; right:10px; bottom:3px; font:10px 'Courier New',monospace; color:#8a8272 }
+#talk .rest { visibility:hidden }
+#talk.radio { position:static; transform:none; align-items:flex-start; gap:8px }
+#talk.radio .face { flex:none; width:60px; border-width:2px; box-shadow:none }
+#talk.radio canvas { width:60px; height:75px }
+#talk.radio .where { display:none }
+#talk.radio .say { flex:1; width:auto; min-width:0; min-height:0; margin:0; padding:0 0 14px; background:none; color:inherit; border:0; border-radius:0; font:inherit; box-shadow:none }
+#talk.radio .say::before { display:none }
+#talk.radio .say b { color:#7dff9a }
+#talk.radio .say i { right:0; bottom:0; color:#8fa08c }
 `;
+
+/** How long a line takes to be typed, s: the voice lasts as long. */
+export const secondsFor = (text: string): number => text.length / TYPING;
 
 export class Talk {
   private readonly root = document.createElement('div');
@@ -46,6 +61,8 @@ export class Talk {
   private readonly where = document.createElement('div');
   private readonly name = document.createElement('b');
   private readonly words = document.createElement('span');
+  /** What is still to be typed, unseen: the line takes its full height from the first letter. */
+  private readonly rest = document.createElement('span');
   private readonly queue: Line[] = [];
   private line: Line | null = null;
   private time = 0;
@@ -57,8 +74,13 @@ export class Talk {
 
   constructor(
     private readonly renderer: THREE.WebGLRenderer,
-    /** Someone starts a line (the radio's click). */
-    private readonly onLine: (line: Speaker) => void,
+    /** Someone starts a line, that takes so many seconds to say (the radio's voice). */
+    private readonly onLine: (line: Speaker, text: string, seconds: number) => void,
+    /** Where a line by radio is drawn, and what to do with it once said. */
+    private readonly radioSlot: HTMLElement,
+    private readonly onSaid: (line: Speaker, text: string) => void,
+    /** The line was cut short: the voice stops. */
+    private readonly onHush: () => void,
   ) {
     const style = document.createElement('style');
     style.textContent = STYLE;
@@ -74,13 +96,18 @@ export class Talk {
     say.className = 'say';
     const skip = document.createElement('i');
     skip.textContent = 'Enter passa';
-    say.append(this.name, this.words, skip);
+    this.rest.className = 'rest';
+    say.append(this.name, this.words, this.rest, skip);
     this.root.append(face, say);
     document.body.appendChild(this.root);
   }
 
   get open(): boolean {
     return this.line !== null;
+  }
+  /** Someone is talking there and then, not by radio: at the foot of the screen. */
+  get live(): boolean {
+    return this.line !== null && !this.line.radio;
   }
   get saying(): string {
     return this.line?.text ?? '';
@@ -94,6 +121,7 @@ export class Talk {
   }
 
   clear(): void {
+    if (this.line) this.onHush();
     this.queue.length = 0;
     this.line = null;
     this.root.style.display = 'none';
@@ -107,6 +135,7 @@ export class Talk {
   /** Enter: the rest of the line at once, then the next one. False if nobody is talking. */
   skip(): boolean {
     if (!this.line) return false;
+    this.onHush();
     const typed = this.line.text.length / TYPING;
     if (this.time < typed) this.time = typed;
     else this.next();
@@ -114,6 +143,7 @@ export class Talk {
   }
 
   private next(): void {
+    if (this.line?.radio) this.onSaid(this.line, this.line.text);
     this.line = this.queue.shift() ?? null;
     this.time = 0;
     this.sinceFrame = 1;
@@ -122,10 +152,14 @@ export class Talk {
       return;
     }
     this.name.textContent = this.line.name;
-    this.where.textContent = this.line.radio ? 'RÁDIO' : 'AO VIVO';
+    this.where.textContent = this.line.where ?? (this.line.radio ? 'RÁDIO' : 'AO VIVO');
     this.root.classList.toggle('radio', this.line.radio);
+    const home = this.line.radio ? this.radioSlot : document.body;
+    if (this.root.parentElement !== home) home.appendChild(this.root);
+    this.words.textContent = '';
+    this.rest.textContent = this.line.text;
     this.root.style.display = 'flex';
-    this.onLine(this.line);
+    this.onLine(this.line, this.line.text, secondsFor(this.line.text));
   }
 
   /** `bottom`: how far up the screen the dash reaches, px. `draw` off for tests that run ahead. */
@@ -140,7 +174,10 @@ export class Talk {
     if (!draw) return;
     this.root.style.bottom = `${bottom + 12}px`;
     const text = this.line.text.slice(0, Math.floor(this.time * TYPING));
-    if (this.words.textContent !== text) this.words.textContent = text;
+    if (this.words.textContent !== text) {
+      this.words.textContent = text;
+      this.rest.textContent = this.line.text.slice(text.length);
+    }
     this.sinceFrame += dt;
     if (this.sinceFrame < 1 / RATE || this.reading) return;
     this.sinceFrame = 0;

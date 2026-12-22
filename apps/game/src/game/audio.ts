@@ -1,3 +1,4 @@
+import { mutter, MUTTER_RATE, type Mutter } from './mutter';
 import type { VehicleKind } from './car';
 import type { Vehicle } from './vehicle';
 
@@ -26,6 +27,8 @@ export interface Heard {
   sirenFast?: boolean;
   /** The ambulance, while it runs with its siren. */
   ambulance: Vehicle | null;
+  /** The police helicopter, while it is about. */
+  helicopter?: { x: number; z: number } | null;
   /** 0 dry .. 1 pouring. */
   wet: number;
 }
@@ -256,22 +259,22 @@ const gunshot: Fill = (data, rate) => {
   }
 };
 
+/** A helicopter: the blades slap the air 11 times a second, over the turbine's hiss. */
+const rotor: Fill = (data, rate) => {
+  let low = 0;
+  for (let i = 0; i < data.length; i += 1) {
+    const t = ((i / rate) * 11) % 1;
+    const noise = Math.random() * 2 - 1;
+    low += (noise - low) * 0.12;
+    data[i] = low * (0.5 + 3.2 * Math.exp(-t * 7)) + Math.sin(t * 2 * Math.PI) * Math.exp(-t * 5) * 0.55;
+  }
+};
+
 /** The relay behind the dash. */
 const tick: Fill = (data, rate) => {
   for (let i = 0; i < data.length; i += 1) {
     const t = i / rate;
     data[i] = Math.sin(2 * Math.PI * 2100 * t) * Math.exp(-t * 420) * 0.7 + (Math.random() * 2 - 1) * Math.exp(-t * 900) * 0.5;
-  }
-};
-
-/** The radio opening: squelch, a breath of static, the click of the key let go. */
-const squelch: Fill = (data, rate) => {
-  const end = data.length / rate;
-  for (let i = 0; i < data.length; i += 1) {
-    const t = i / rate;
-    const open = t < 0.12 ? 1 : t > end - 0.14 ? 1.1 : 0.3 + 0.12 * Math.sin(t * 31) * Math.sin(t * 7.3);
-    const edge = Math.min(1, t / 0.004, (end - t) / 0.004);
-    data[i] = (Math.random() * 2 - 1) * open * edge * 0.6;
   }
 };
 
@@ -291,15 +294,26 @@ interface Bed {
   pan: StereoPannerNode;
 }
 
+/** How loud the radio is, and how much softer each line gets when they come one after another. */
+const RADIO = 0.4;
+const RADIO_TIRES = 0.82;
+const RADIO_LEAST = 0.5;
+/** Seconds of silence after which the radio is news again. */
+const RADIO_RESTS = 9;
+
 export class RoadAudio {
   private readonly buffers = new Map<string, AudioBuffer>();
   /** What the volume keys turn: the road's sounds and the music. */
   readonly master: GainNode;
   /** Everything outside the menus: quiet while the papers are open. */
   private readonly world: GainNode;
+  /** The radio's own way out: it can go on at the old PC, with the road quiet. */
+  private readonly air: GainNode;
+  private onAir: { source: AudioBufferSourceNode; gain: GainNode; ends: number } | null = null;
+  private airLoud = 1;
   private readonly own: Voice;
   private readonly voices: Voice[];
-  private readonly beds: Record<'roll' | 'gravel' | 'spray' | 'wind' | 'rain' | 'roof' | 'squeal' | 'scrub' | 'wail' | 'yelp' | 'hilo' | 'roar' | 'crackle', Bed>;
+  private readonly beds: Record<'roll' | 'gravel' | 'spray' | 'wind' | 'rain' | 'roof' | 'squeal' | 'scrub' | 'wail' | 'yelp' | 'hilo' | 'roar' | 'crackle' | 'rotor', Bed>;
   private frame = 0;
   private lastCrash = -1;
   private lastGlass = -1;
@@ -322,6 +336,10 @@ export class RoadAudio {
     this.master.connect(limiter).connect(half).connect(bend).connect(context.destination);
     this.world = context.createGain();
     this.world.connect(this.master);
+    this.air = context.createGain();
+    this.air.connect(this.master);
+    // The first voices take the browser ten times as long to work out: got over with now, not in the middle of a drive.
+    for (const text of ['um', 'dois', 'três']) mutter({ text, seed: text, seconds: 0.8, clear: 1 });
 
     this.own = this.voice();
     this.voices = Array.from({ length: VOICES }, () => this.voice());
@@ -342,6 +360,7 @@ export class RoadAudio {
       // Fire: a low, breathing roar and the snap of what burns in it.
       roar: this.bed(this.buffer('roar', 4, roar), 'lowpass', 420, 0.5),
       crackle: this.bed(this.buffer('crackle', 3, crackle), 'highpass', 900, 0.5),
+      rotor: this.bed(this.buffer('rotor', 1, rotor), 'lowpass', 900, 0.4),
     };
   }
 
@@ -393,9 +412,10 @@ export class RoadAudio {
     this.to(this.master.gain, 3 * volume * volume, 0.03);
   }
 
-  /** The papers are open: the road goes on, far away. */
-  setQuiet(quiet: boolean): void {
+  /** The papers are open: the road goes on, far away. The radio too, unless somebody still talks. */
+  setQuiet(quiet: boolean, talking = false): void {
     this.to(this.world.gain, quiet ? 0.15 : 1, 0.15);
+    this.to(this.air.gain, quiet && !talking ? 0.15 : 1, 0.15);
   }
 
   /** Puts a vehicle's engine on a voice (or silences it). */
@@ -533,6 +553,11 @@ export class RoadAudio {
     this.to(beds.crackle.gain.gain, 0.32 * fire, 0.4);
     this.to(beds.crackle.pan.pan, firePan, 0.2);
 
+    // The blades are heard well before it is seen.
+    const chopper = heard.helicopter ? this.place(heard, heard.helicopter.x, heard.helicopter.z) : null;
+    this.to(beds.rotor.gain.gain, chopper ? 0.34 * Math.max(0, 1 - chopper.distance / 380) ** 1.6 : 0, 0.2);
+    if (chopper) this.to(beds.rotor.pan.pan, chopper.pan);
+
     const car = this.place(heard, player.x, player.z);
     // Slow giroflex: the wail, rising and falling in 3.6 s. Fast (a pursuit): the yelp,
     // the same sweep in 0.32 s.
@@ -599,8 +624,33 @@ export class RoadAudio {
     this.shot('tick', 0.03, tick, 0.4, 0, on ? 1 : 0.8);
   }
 
-  /** The base speaks: the set opens, hisses and closes. */
-  radio(): void {
-    this.shot('squelch', 1.1, squelch, 0.12, 0.25);
+  /** Somebody speaks by radio: the set opens, a voice without words, and it closes. One at a time. */
+  radio(line: Mutter): void {
+    const now = this.context.currentTime;
+    const last = this.onAir?.ends ?? -Infinity;
+    this.hush();
+    // A string of messages settles into the background.
+    this.airLoud = now - last > RADIO_RESTS ? 1 : Math.max(RADIO_LEAST, this.airLoud * RADIO_TIRES);
+    const data = mutter(line);
+    const buffer = this.context.createBuffer(1, data.length, MUTTER_RATE);
+    buffer.copyToChannel(data, 0);
+    const source = this.context.createBufferSource();
+    source.buffer = buffer;
+    const gain = this.context.createGain();
+    gain.gain.value = RADIO * this.airLoud;
+    const panner = this.context.createStereoPanner();
+    panner.pan.value = 0.2;
+    source.connect(gain).connect(panner).connect(this.air);
+    source.start();
+    this.onAir = { source, gain, ends: now + buffer.duration };
+  }
+
+  /** Cut off in the middle: the player passed the line. */
+  hush(): void {
+    const now = this.context.currentTime;
+    if (!this.onAir || this.onAir.ends <= now) return;
+    this.onAir.gain.gain.setTargetAtTime(0, now, 0.015);
+    this.onAir.source.stop(now + 0.1);
+    this.onAir.ends = now;
   }
 }

@@ -1,4 +1,4 @@
-// The police after a crash in the racha (game/aftermath.ts). Use with "?racha=<id>". ARG: [case, seconds, stopAt]:
+// The police after a crash in the racha (game/aftermath.ts). Use with "?debug=1&racha=<id>" (or "&novo=1"): with the title screen up the game stands still. ARG: [case, seconds, stopAt]:
 // "fogo" (the car on fire, three patrols against it: the owner's picture), "capota" (on its roof, the driver trapped),
 // "morto" (a body to collect), "rival" (both crash), "sozinho" (before the post: the Central sends patrols),
 // "so-rival" (the rival alone). stopAt: stops at that status (part of it) and draws it, for SHOT=1.
@@ -6,6 +6,7 @@
   const log = (name, ok, more = '') => res.push(`${ok ? 'ok ' : 'FALHOU '}${name}${more !== '' ? ' · ' + more : ''}`);
   const run = (sec) => T.pump(Math.round(sec * 30), 1 / 30, false), A = T.aftermath; run(3.5);
   const r = T.racha, p = T.player, rv = r.rival.vehicle, L = K.layout, solo = part === 'sozinho';
+  if (r.phase === 'count') throw new Error('o racha não largou: a tela de título está aberta? Use ?debug=1');
   const spot = r.start + 9000 > r.finish ? r.finish - 2500 : r.start + 9000;
   const put = (v, i, inner, speed) => { const at = K.offset(i, L.home(i, 1, inner)); v.place(at.x, at.z, K.heading(i), speed); v.trackIndex = i; };
   const base = solo ? r.start + 500 : spot; put(p, base, false, 28); put(rv, base + (part.includes('rival') ? 12 : 600), true, 28); T.stream.update(p.x, p.z, true);

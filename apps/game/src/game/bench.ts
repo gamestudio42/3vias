@@ -14,6 +14,8 @@ export interface Figures {
   top: number;
   /** Metres to stop from `sprintTo`. */
   stop: number;
+  /** Metres to stop from 80 km/h: compares them all. */
+  stop80: number;
   /** Steady cornering, in g. */
   grip: number;
   /** kg. */
@@ -90,7 +92,12 @@ export function measure(model: CarModel, spec: VehicleSpec, awd = true): Figures
     const b = new Vehicle(model, spec);
     b.place(0, 0, 0, goal);
     b.brake = 1;
-    for (let n = 0; n < 30 / STEP && b.speed > 0.3; n += 1) b.step(STEP, PLAIN);
+    let from80 = 0;
+    for (let n = 0; n < 30 / STEP && b.speed > 0.3; n += 1) {
+      b.step(STEP, PLAIN);
+      if (b.speed > 80 / 3.6) from80 = Math.hypot(b.x, b.z);
+    }
+    const stop = Math.hypot(b.x, b.z);
     // Round and round at 50 km/h, the wheel turning in slowly: the most it holds.
     const c = new Vehicle(model, spec);
     c.awd = awd;
@@ -104,7 +111,7 @@ export function measure(model: CarModel, spec: VehicleSpec, awd = true): Figures
       if (Math.abs(c.slipAngleRear) > 0.35) break;
       grip = Math.max(grip, Math.abs(c.ay));
     }
-    return { sprint, sprintTo, to80, top: top * 3.6, stop: Math.hypot(b.x, b.z), grip: grip / 9.81, mass: spec.mass, tough: spec.tough ?? 1, drive: !spec.frontDrive ? 'traseira' : spec.frontDrive === 1 ? 'dianteira' : '4x4' };
+    return { sprint, sprintTo, to80, top: top * 3.6, stop, stop80: stop - from80, grip: grip / 9.81, mass: spec.mass, tough: spec.tough ?? 1, drive: !spec.frontDrive ? 'traseira' : spec.frontDrive === 1 ? 'dianteira' : '4x4' };
   } finally {
     Vehicle.weather = weather;
   }

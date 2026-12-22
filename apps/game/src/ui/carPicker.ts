@@ -9,7 +9,7 @@ export interface PickerCar {
   name: string;
   /** What it is: "compacto", "ônibus". */
   type: string;
-  build(): CarModel;
+  build(color: string): CarModel;
 }
 
 /** Radians per second each vehicle turns on its spot. */
@@ -24,7 +24,7 @@ const GAP = 0.5;
  */
 export class CarPicker {
   private readonly camera = new THREE.PerspectiveCamera(30, 1, 0.1, 200);
-  private row: { scene: THREE.Scene; spots: { root: THREE.Object3D; x: number; reach: number; roof: number }[] } | null = null;
+  private row: { scene: THREE.Scene; spots: { root: THREE.Object3D; color: string; x: number; reach: number; roof: number }[] } | null = null;
   /** Where the view is along the row, how much it takes in and how high it looks, all easing. */
   private at: { x: number; reach: number; roof: number } | null = null;
 
@@ -33,7 +33,7 @@ export class CarPicker {
     private readonly cars: readonly PickerCar[],
   ) {}
 
-  private build(): NonNullable<CarPicker['row']> {
+  private build(color: string): NonNullable<CarPicker['row']> {
     const scene = new THREE.Scene();
     scene.background = new THREE.Color('#1d1f24');
     scene.add(new THREE.HemisphereLight('#dfe6f0', '#5a5248', 1.5));
@@ -42,7 +42,7 @@ export class CarPicker {
     scene.add(sun);
     let x = 0;
     const spots = this.cars.map((car, n) => {
-      const model = car.build();
+      const model = car.build(color);
       const reach = Math.hypot(model.length, model.width) / 2;
       if (n > 0) x += reach + GAP;
       model.root.position.set(x, 0, 0);
@@ -51,7 +51,7 @@ export class CarPicker {
       const disc = new THREE.Mesh(new THREE.CylinderGeometry(reach, reach, 0.06, 28), ps1Material('#3a3d44'));
       disc.position.set(x, -0.03, 0);
       scene.add(model.root, disc);
-      const spot = { root: model.root, x, reach, roof: model.roof };
+      const spot = { root: model.root, color, x, reach, roof: model.roof };
       x += reach;
       return spot;
     });
@@ -61,8 +61,29 @@ export class CarPicker {
     return { scene, spots };
   }
 
-  draw(dt: number, chosen: number, aspect: number): void {
-    const { scene, spots } = (this.row ??= this.build());
+  /** Another colour on one of them: built again, turned as it was. */
+  private repaint(n: number, color: string): void {
+    const { scene, spots } = this.row!;
+    const spot = spots[n]!;
+    const { root } = this.cars[n]!.build(color);
+    root.position.copy(spot.root.position);
+    root.rotation.y = spot.root.rotation.y;
+    spot.root.removeFromParent();
+    spot.root.traverse((part) => (part as Partial<THREE.Mesh>).geometry?.dispose());
+    scene.add(root);
+    spot.root = root;
+    spot.color = color;
+  }
+
+  /** The chosen one in the middle, all in the given colour. */
+  draw(dt: number, chosen: number, color: string, aspect: number): void {
+    const { scene, spots } = (this.row ??= this.build(color));
+    // The one looked at changes at once, the others one a frame, the nearest first.
+    if (spots[chosen]!.color !== color) this.repaint(chosen, color);
+    else {
+      const stale = spots.map((_, n) => n).filter((n) => spots[n]!.color !== color);
+      if (stale.length > 0) this.repaint(stale.reduce((a, b) => (Math.abs(b - chosen) < Math.abs(a - chosen) ? b : a)), color);
+    }
     for (const spot of spots) spot.root.rotation.y += TURN * dt;
     const goal = spots[chosen]!;
     this.at ??= { x: goal.x, reach: goal.reach, roof: goal.roof };

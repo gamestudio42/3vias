@@ -22,6 +22,18 @@ export interface Part {
   hp: number;
 }
 
+/** A place in a vehicle. */
+export interface Seat {
+  x: number;
+  z: number;
+  /** The highest the head may reach, over the beltline. */
+  top: number;
+  /** Metres from the chest to what is in front: the wheel, the dashboard, the seat ahead. */
+  room: number;
+  /** In the front row, behind the windscreen. */
+  front: boolean;
+}
+
 export interface CarModel {
   readonly root: THREE.Group;
   /** Body and everything on it: pitches and rolls on the suspension; the wheels stay put. */
@@ -53,6 +65,8 @@ export interface CarModel {
   /** The rider of a motorcycle, thrown off in any real hit. */
   rider: THREE.Group | null;
   readonly kind: VehicleKind;
+  /** Where people sit, the driver's place first, in the cabin's frame (game/crew.ts); none on a motorcycle. */
+  readonly seats: Seat[];
   /** Axle positions along the body, m (+ forward): the physics' wheelbase. */
   readonly axleFront: number;
   readonly axleRear: number;
@@ -68,6 +82,10 @@ export interface CarSpec {
    * The JC 20 built as the post's wrecker: the PRB's colours, a boom and an underlift.
    */
   tow?: boolean;
+  /** The patrol utility built as an armoured car: a steel box behind the front seats, no police paint. */
+  armoured?: boolean;
+  /** Painted on the roof, to be read from above. */
+  number?: string;
 }
 
 interface Shape {
@@ -433,8 +451,113 @@ function lettering(lines: [string, number, string][], w: number, h: number): THR
   return new THREE.Mesh(new THREE.PlaneGeometry(w, h), onLand(new THREE.MeshBasicMaterial({ map: texture, transparent: true, alphaTest: 0.4 })));
 }
 
+const numbers = new Map<string, THREE.CanvasTexture>();
+/** A vehicle's number lying on its roof, its top towards the front. */
+function roofNumber(text: string, w: number, h: number): THREE.Mesh {
+  let texture = numbers.get(text);
+  if (!texture) {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 64;
+    const g = canvas.getContext('2d')!;
+    g.fillStyle = '#141a30';
+    g.font = 'bold 60px Arial, sans-serif';
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.fillText(text, 32, 35, 62);
+    texture = new THREE.CanvasTexture(canvas);
+    texture.magFilter = texture.minFilter = THREE.NearestFilter;
+    texture.colorSpace = THREE.SRGBColorSpace;
+    numbers.set(text, texture);
+  }
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(w, h), onLand(new THREE.MeshBasicMaterial({ map: texture, transparent: true, alphaTest: 0.4 })));
+  mesh.rotation.set(-Math.PI / 2, 0, Math.PI);
+  return mesh;
+}
+
+/**
+ * The armoured car (owner, 22/12: from the Chapadão, with the box behind, yellow, a number to be
+ * read from above): a steel box over the rear seats, slits, a rear door and the company's name.
+ */
+function armour(chassis: THREE.Group, badges: THREE.Mesh[], color: THREE.ColorRepresentation, number: string, d: { width: number; front: number; from: number; bottom: number; top: number }): void {
+  const w = d.width + 0.22;
+  const tail = -d.front - 0.06;
+  const [long, mid, high] = [d.from - tail, (d.from + tail) / 2, d.top - d.bottom];
+  const navy = '#1c2440';
+  const steel = '#8c979e';
+  box(w, high, long, color, 0, d.bottom + high / 2, mid, chassis);
+  // Edges of bare steel, where the plates meet.
+  for (const side of [-1, 1]) {
+    for (const z of [d.from - 0.03, tail + 0.03]) box(0.07, high, 0.07, steel, side * (w / 2), d.bottom + high / 2, z, chassis);
+    box(0.07, 0.07, long, steel, side * (w / 2), d.top, mid, chassis);
+    box(0.02, 0.16, long - 0.1, navy, side * (w / 2 + 0.01), d.bottom + high * 0.24, mid, chassis, false, 0.0015);
+    // The slit to shoot out of, and its frame.
+    box(0.03, 0.2, 0.5, steel, side * (w / 2 + 0.01), d.top - 0.3, mid + long * 0.22, chassis, false, 0.0015);
+    box(0.04, 0.08, 0.36, '#15181b', side * (w / 2 + 0.015), d.top - 0.3, mid + long * 0.22, chassis, false, 0.003);
+    const name = lettering([['BALUARTE', 19, navy], ['VALORES', 15, navy]], 1.2, 0.6);
+    name.position.set(side * (w / 2 + 0.03), d.bottom + high * 0.52, mid - long * 0.08);
+    name.rotation.y = (side * Math.PI) / 2;
+    chassis.add(name);
+    badges.push(name);
+  }
+  for (const z of [d.from - 0.03, tail + 0.03]) box(w, 0.07, 0.07, steel, 0, d.top, z, chassis);
+  box(w * 0.56, high * 0.84, 0.04, steel, 0, d.bottom + high * 0.48, tail - 0.02, chassis);
+  box(0.34, 0.09, 0.05, '#15181b', 0, d.top - 0.36, tail - 0.04, chassis);
+  box(0.08, 0.26, 0.07, '#3a3a38', w * 0.2, d.bottom + high * 0.45, tail - 0.05, chassis);
+  const top = roofNumber(number, 1.5, 1.7);
+  top.position.set(0, d.top + 0.05, mid);
+  chassis.add(top);
+  badges.push(top);
+}
+
 const GLASS = '#25313a';
-const PANE = '#3a4a54';
+const PANE = '#5a7280';
+/** Tinted glass, to see the people behind it (owner, 22/12). Not under 0.3, or a shot goes through it (main.ts, carPart). */
+function clear(color: string, opacity: number): THREE.MeshLambertMaterial {
+  const material = ps1Material(color);
+  material.transparent = true;
+  material.opacity = opacity;
+  material.depthWrite = false;
+  return material;
+}
+const tinted = (): THREE.MeshLambertMaterial => clear(GLASS, 0.3);
+const pane = (): THREE.MeshLambertMaterial => clear(PANE, 0.32);
+const CLOTH = '#4a4038';
+const INSIDE = '#1c1b1a';
+
+/**
+ * What shows of the inside through the glass, over the beltline: the dark floor of it, the backs of
+ * the seats, the dashboard and the wheel. All plain boxes, so that they bake into the cabin.
+ */
+function inside(cab: THREE.Object3D, seats: Seat[], d: { width: number; rear: number; front: number }, cloth: THREE.ColorRepresentation = CLOTH): void {
+  box(d.width - 0.03, 0.04, d.front - d.rear - 0.06, INSIDE, 0, 0.015, (d.front + d.rear) / 2, cab);
+  for (const seat of seats) {
+    const high = Math.min(0.3, seat.top * 0.55);
+    const back = box(0.42, high, 0.1, cloth, seat.x, high / 2, seat.z - 0.2, cab);
+    back.rotation.x = -0.12;
+  }
+  const driver = seats[0];
+  if (!driver) return;
+  box(d.width - 0.06, 0.09, 0.22, '#262422', 0, 0.045, Math.min(d.front - 0.14, driver.z + 0.72), cab);
+  // The top half of the wheel, leaning to the driver.
+  for (const [x, y, w, h] of [[0, 0.15, 0.2, 0.03], [-0.14, 0.1, 0.03, 0.1], [0.14, 0.1, 0.03, 0.1]] as const) box(w, h, 0.03, '#0e0e0e', driver.x + x, y, driver.z + 0.45, cab);
+}
+
+/** Rows of places from the front backwards, under a roof that runs from `rt` to `ft`. */
+function rows(shape: Shape, kind: VehicleKind): Seat[] {
+  const { length, width } = shape;
+  const [rb, rt, ft] = [shape.glass[0] * length, shape.glass[1] * length, shape.glass[2] * length];
+  const top = shape.glass[4] + (shape.dome ? (shape.crown ?? 0) * 0.8 : 0) - 0.02;
+  const first = Math.min(ft - 0.26, shape.doors[0]![0] * length + 0.05);
+  const most = kind === 'van' ? 4 : kind === 'suv' ? 3 : 2;
+  const seats: Seat[] = [];
+  for (let row = 0; row < most; row += 1) {
+    const z = first - row * 0.85;
+    if (row > 0 && (z < rt - 0.02 || z < rb + 0.32)) break;
+    const across = row > 0 && width > 1.6 ? [1, -1, 0] : [1, -1];
+    for (const side of across) seats.push({ x: side * width * (row > 0 && across.length > 2 ? 0.27 : 0.21), z, top, room: row === 0 ? 0.42 : 0.5, front: row === 0 });
+  }
+  return seats;
+}
 /** The patrol's light roof, after the reference photo. */
 const ROOF_LIGHT = '#d8d6ce';
 const TRIM = '#2a2a2a';
@@ -1119,6 +1242,7 @@ export function buildCar(spec: CarSpec): CarModel {
   const root = new THREE.Group();
   root.rotation.order = 'YXZ';
   // The motorcycles' fairing is this colour from the saddle too (ui/bars3d.ts).
+  root.userData.number = spec.number;
   root.userData.paint = new THREE.Color(spec.color).getStyle();
   const chassis = new THREE.Group();
   root.add(chassis);
@@ -1133,6 +1257,7 @@ export function buildCar(spec: CarSpec): CarModel {
   const lights: THREE.Mesh[] = [];
   const dentables: THREE.Mesh[] = [];
   let cabin: THREE.Group | null = null;
+  const seats: Seat[] = [];
   let body: THREE.Mesh;
   let length: number;
   let width: number;
@@ -1168,11 +1293,18 @@ export function buildCar(spec: CarSpec): CarModel {
     cabin = new THREE.Group();
     cabin.position.y = 1.9;
     chassis.add(cabin);
-    box(cabWidth * 0.97, 0.62, cabLength * 0.98, GLASS, 0, 0.31, cabZ, cabin);
+    box(cabWidth * 0.97, 0.62, cabLength * 0.98, GLASS, 0, 0.31, cabZ, cabin).material = tinted();
+    for (const x of [0.27, -0.27, 0]) seats.push({ x: x * cabWidth, z: cabZ - 0.12, top: 0.6, room: 0.45, front: true });
+    inside(cabin, seats, { width: cabWidth * 0.95, rear: cabZ - cabLength * 0.48, front: cabZ + cabLength * 0.48 });
     dentables.push(box(cabWidth, 0.16, cabLength * 1.02, spec.color, 0, 0.7, cabZ, cabin, true));
     windscreen = box(cabWidth * 0.88, 0.55, 0.04, PANE, 0, 0.31, cabZ + cabLength / 2 + 0.01, cabin);
+    windscreen.material = pane();
+    // The corners that hold the roof up, now that the glass lets the light through.
+    for (const side of [-1, 1]) for (const end of [-1, 1]) box(0.09, 0.64, 0.09, spec.color, side * (cabWidth * 0.485 - 0.03), 0.31, cabZ + end * (cabLength * 0.49 - 0.04), cabin);
     for (const side of [-1, 1]) {
-      windows.push(box(0.02, 0.5, cabLength * 0.62, PANE, side * (cabWidth * 0.485 + 0.012), 0.31, cabZ + cabLength * 0.12, cabin));
+      const glass = box(0.02, 0.5, cabLength * 0.62, PANE, side * (cabWidth * 0.485 + 0.012), 0.31, cabZ + cabLength * 0.12, cabin);
+      glass.material = pane();
+      windows.push(glass);
       bar(spec.color, side * (cabWidth * 0.485 + 0.02), cabZ - cabLength * 0.22, 0, cabZ - cabLength * 0.22, 0.62, 0.1, cabin);
       // Mirrors on long arms, as on a 1990s truck.
       parts.push({ mesh: box(0.08, 0.36, 0.14, TRIM, side * (width / 2 + 0.12), 2.05, cabZ + cabLength / 2 + 0.15, chassis), kind: 'mirror', hp: 4 });
@@ -1242,23 +1374,56 @@ export function buildCar(spec: CarSpec): CarModel {
     const base = 0.45;
     const height = 3.09;
     const front = length / 2;
-    body = box(width, height, length, spec.color, 0, base + height / 2, 0, chassis, true);
-    dentables.push(body);
+    // Hollow over the windows' sill, for the people to show (owner, 22/12: "o ônibus cheio de gente"):
+    // the lower body, which steps down for the driver in front; the pillars and the roof over them.
+    const sill = 2.2;
+    const step = 1.6;
+    const wall = 5.36;
+    body = box(width, step - base, length, spec.color, 0, (base + step) / 2, 0, chassis, true);
+    dentables.push(body, box(width, sill - step, wall + front, spec.color, 0, (sill + step) / 2, (wall - front) / 2, chassis, true));
+    cabin = new THREE.Group();
+    cabin.position.y = sill;
+    chassis.add(cabin);
+    const inCab = base + height - sill;
+    dentables.push(box(width, inCab - 1.05, length, spec.color, 0, (inCab + 1.05) / 2, 0, cabin, true));
+    box(width, 1.07, 0.1, spec.color, 0, 0.53, 0.05 - front, cabin);
+    box(width - 0.1, 0.05, wall + front - 0.1, INSIDE, 0, 0.02, (wall - front) / 2, cabin);
+    box(width - 0.1, 0.05, front - wall, INSIDE, 0, step + 0.03 - sill, (wall + front) / 2, cabin);
+    // The wall behind the driver, and the pillars round the front.
+    box(width - 0.1, 0.62, 0.06, '#5a5248', 0, step + 0.3 - sill, wall, cabin);
+    for (const side of [-1, 1]) {
+      const x = side * (width / 2 - 0.05);
+      box(0.1, inCab - (step - sill), 0.12, spec.color, x, (inCab + step - sill) / 2, front - 0.06, cabin);
+      box(0.1, inCab - (step - sill), 0.2, spec.color, x, (inCab + step - sill) / 2, wall, cabin);
+      for (let n = 0; n <= 8; n += 1) box(0.07, 1.07, 0.13, spec.color, x, 0.53, -6.73 + (11.95 / 8) * n + 0.0, cabin);
+      box(0.08, 0.32, 1.16, spec.color, x, 0.72, 6.02, cabin);
+      box(0.08, 0.26, 1.16, spec.color, x, -0.48, 6.02, cabin);
+    }
+    // The driver low in front, his passengers two and two behind him.
+    seats.push({ x: width * 0.27, z: 5.78, top: 0.42, room: 0.45, front: true });
+    inside(cabin, [], { width: 0.4, rear: 6, front: 6.1 });
+    for (let row = 0; row < 11; row += 1) for (const x of [0.97, 0.5, -0.5, -0.97]) seats.push({ x, z: 4.55 - row * 1.03, top: 0.8, room: 0.55, front: false });
+    for (const seat of seats) {
+      box(0.44, 0.52, 0.12, seat.front ? CLOTH : '#2f4a78', seat.x, seat.front ? -0.25 : 0.26, seat.z - 0.2, cabin);
+      if (!seat.front) box(0.36, 0.16, 0.13, '#d8d4c8', seat.x, 0.5, seat.z - 0.2, cabin);
+    }
+    box(width - 0.12, 0.3, 0.3, '#262422', 0, -0.36, front - 0.2, cabin);
+    for (const [x, y, w, h] of [[0, 0.0, 0.3, 0.03], [-0.18, -0.08, 0.03, 0.16], [0.18, -0.08, 0.03, 0.16]] as const) box(w, h, 0.04, '#0e0e0e', width * 0.27 + x, y, 6.28, cabin);
     const stripe = spec.accent ?? '#2a5aa8';
     for (const side of [-1, 1]) {
       // Dark glass behind eight panes, each of which breaks on its own, and the driver's window.
-      box(0.03, 1.01, 11.95, GLASS, side * (width / 2 + 0.01), 2.735, -0.755, chassis);
-      const pane = 11.95 / 8;
+      const run = 11.95 / 8;
       for (let index = 0; index < 8; index += 1) {
-        windows.push(box(0.02, 0.95, pane - 0.14, PANE, side * (width / 2 + 0.03), 2.735, -0.755 - 11.95 / 2 + pane * (index + 0.5), chassis));
+        windows.push(box(0.02, 0.99, run - 0.12, PANE, side * (width / 2 + 0.005), 2.735 - sill, -0.755 - 11.95 / 2 + run * (index + 0.5), cabin));
       }
-      windows.push(box(0.02, 0.91, 1.0, PANE, side * (width / 2 + 0.03), 2.3, 5.99, chassis));
-      box(0.03, 0.97, 1.12, GLASS, side * (width / 2 + 0.015), 2.3, 5.99, chassis);
+      windows.push(box(0.02, 0.93, 1.12, PANE, side * (width / 2 + 0.005), 2.3 - sill, 6.02, cabin));
+      for (const glass of windows) glass.material = pane();
       box(0.03, 0.22, length * 0.98, stripe, side * (width / 2 + 0.015), 1.2, 0, chassis, false, 0.0015);
     }
-    windscreen = box(width * 0.92, 1.42, 0.04, PANE, 0, 2.33, front + 0.02, chassis);
-    box(width, 0.06, length, shade(spec.color, 0.9), 0, base + height + 0.03, 0, chassis);
-    box(1.3, 0.18, 3.6, shade(spec.color, 0.8), 0, base + height + 0.15, 0.72, chassis);
+    windscreen = box(width * 0.92, 1.58, 0.04, PANE, 0, 2.42 - sill, front - 0.01, cabin);
+    windscreen.material = pane();
+    box(width, 0.06, length, shade(spec.color, 0.9), 0, inCab + 0.03, 0, cabin);
+    box(1.3, 0.18, 3.6, shade(spec.color, 0.8), 0, inCab + 0.15, 0.72, cabin);
     roof = base + height + 0.24;
     badges.push(emblem('bus', 0.55, 0, 1.33, front + 0.03, chassis), signature('bus', 1.5, 0, 1.75, -front - 0.03, Math.PI, chassis));
     lamps(width, 0.95, front, chassis, lights, 0.36, 0.83);
@@ -1350,7 +1515,12 @@ export function buildCar(spec: CarSpec): CarModel {
     // The dentable lower body runs to the hood's front edge; above it, the band up to the
     // beltline stops where the windscreen starts, and the hood slopes between the two.
     const bed = shape.bed ?? 0;
-    body = box(width, shape.low - drop, length - bed, spec.color, 0, base + (shape.low - drop) / 2, bed / 2, chassis, true);
+    // A two-tone van's body is two boxes, one on the other: a band laid over a whole one, a few
+    // millimetres off it, blinked (owner, 22/12).
+    const upper = spec.kind === 'van' ? shape.low * 0.42 : 0;
+    const tall = shape.low - drop - upper;
+    body = box(width, tall, length - bed, spec.color, 0, base + tall / 2, bed / 2, chassis, true);
+    if (upper > 0) dentables.push(box(width, upper, length, spec.accent ?? '#f2efe6', 0, top - upper / 2, 0, chassis, true));
     if (shape.side) {
       body.geometry.dispose();
       body.geometry = prism(shape.side, width);
@@ -1408,10 +1578,12 @@ export function buildCar(spec: CarSpec): CarModel {
         ],
         inner,
       ),
-      ps1Material(GLASS),
+      tinted(),
     );
     cab.add(glass);
-    const roofColor = spec.kind === 'van' ? (spec.accent ?? '#f2efe6') : spec.kind === 'patrol' ? ROOF_LIGHT : spec.color;
+    seats.push(...rows(shape, spec.kind).filter((seat) => !spec.armoured || seat.front));
+    inside(cab, seats, { width: inner, rear: rb, front: fb });
+    const roofColor = spec.kind === 'van' ? (spec.accent ?? '#f2efe6') : spec.kind === 'patrol' && !spec.armoured ? ROOF_LIGHT : spec.color;
     const roofLength = (frontTop - rearTop) * length + 0.04;
     if (shape.crown && shape.dome) {
       // One dome over the cabin, from partway up the rear glass to past the windscreen's top: its
@@ -1448,8 +1620,6 @@ export function buildCar(spec: CarSpec): CarModel {
       dentables.push(cap);
     } else dentables.push(box(width * 0.92, 0.06, roofLength, roofColor, 0, height + 0.03, (ft + rt) / 2, cab, true));
     roof = top + height + 0.06 + (shape.crown ?? 0);
-    // A two-tone van: the upper half of the body in the accent.
-    if (spec.kind === 'van') box(width * 1.005, shape.low * 0.42, length * 1.005, roofColor, 0, top - shape.low * 0.21, 0, chassis);
 
     // Side windows between the pillars: cut at each door's rear edge (the B and C pillars), and
     // a long stretch in two.
@@ -1475,10 +1645,10 @@ export function buildCar(spec: CarSpec): CarModel {
         if (outline.length < 3) continue;
         const zs = outline.map(([z]) => z);
         if (Math.max(...zs) - Math.min(...zs) < 0.15) continue;
-        const pane = new THREE.Mesh(prism(outline, 0.02), ps1Material(PANE));
-        pane.position.x = x;
-        cab.add(pane);
-        windows.push(pane);
+        const side = new THREE.Mesh(prism(outline, 0.02), pane());
+        side.position.x = x;
+        cab.add(side);
+        windows.push(side);
       }
       const px = side * (inner / 2 + 0.022);
       bar(pillarColor, px, fb, 0, ft, height, 0.08, cab);
@@ -1492,14 +1662,14 @@ export function buildCar(spec: CarSpec): CarModel {
 
     // The windscreen and the rear glass on their slopes: each shatters on its own.
     const slopeRun = fb - ft;
-    const pane = new THREE.Mesh(new THREE.BoxGeometry(width * 0.84, Math.hypot(height, Math.max(0.05, slopeRun)) * 0.92, 0.03), ps1Material(PANE));
-    pane.position.set(0, height / 2, (ft + fb) / 2 + 0.025);
+    const screen = new THREE.Mesh(new THREE.BoxGeometry(width * 0.84, Math.hypot(height, Math.max(0.05, slopeRun)) * 0.92, 0.03), pane());
+    screen.position.set(0, height / 2, (ft + fb) / 2 + 0.025);
     // Top toward the rear, along the greenhouse's slope.
-    pane.rotation.x = -Math.atan2(slopeRun, height);
-    cab.add(pane);
-    windscreen = pane;
+    screen.rotation.x = -Math.atan2(slopeRun, height);
+    cab.add(screen);
+    windscreen = screen;
     const rearRun = rt - rb;
-    const back = new THREE.Mesh(new THREE.BoxGeometry(inner * 0.92, Math.hypot(height, Math.max(0.05, rearRun)) * 0.84, 0.03), ps1Material(PANE));
+    const back = new THREE.Mesh(new THREE.BoxGeometry(inner * 0.92, Math.hypot(height, Math.max(0.05, rearRun)) * 0.84, 0.03), pane());
     back.position.set(0, height / 2, (rb + rt) / 2 - 0.025);
     back.rotation.x = Math.atan2(rearRun, height);
     cab.add(back);
@@ -1572,18 +1742,18 @@ export function buildCar(spec: CarSpec): CarModel {
         box(0.03, 0.035, 0.14, TRIM, side * 0.035, shape.low * 0.26, -share * length * 0.36, door);
       }
     }
-    // A two-tone van's doors carry the upper colour too (so it goes with a torn-off door).
+    // A two-tone van's doors carry the upper colour too (so it goes with a torn-off door), round
+    // the edges as well.
     if (spec.kind === 'van') {
       for (const door of parts.filter((p) => p.kind === 'door')) {
-        const side = Math.sign(door.mesh.position.x);
         const along = (door.mesh.geometry as THREE.BoxGeometry).parameters.depth;
-        box(0.012, shape.low * 0.37, along, roofColor, side * 0.031, base + shape.low * 0.765 - door.mesh.position.y, 0, door.mesh, false, 0.0015);
+        box(0.074, shape.low * 0.38, along + 0.01, roofColor, 0, base + shape.low * 0.77 - door.mesh.position.y, 0, door.mesh, false, 0.001);
       }
     }
     if (shape.tailgate) {
       parts.push({ mesh: box(width * 0.86, shape.low * 0.7, 0.05, shade(spec.color, 0.95), 0, base + shape.low * 0.55, -front - 0.03, chassis), kind: 'trunk', hp: 8 });
       // Two-tone like the doors.
-      if (spec.kind === 'van') box(width * 0.86, shape.low * 0.32, 0.012, roofColor, 0, shape.low * 0.19, -0.028, parts[parts.length - 1]!.mesh, false, 0.0015);
+      if (spec.kind === 'van') box(width * 0.86 + 0.01, shape.low * 0.33, 0.068, roofColor, 0, shape.low * 0.195, 0, parts[parts.length - 1]!.mesh, false, 0.001);
     }
     // Side mirrors at the windscreen's foot: the first thing to go in a brush.
     for (const side of [1, -1]) {
@@ -1612,8 +1782,19 @@ export function buildCar(spec: CarSpec): CarModel {
     badges.push(sign);
     if (spec.kind === 'dually' && spec.tow) wreckerDress(root, chassis, parts, beacons, { width, front, base, low: shape.low, bed, height, roofZ: (ft + rt) / 2, roofLength }, cab);
     else if (spec.kind === 'dually') jcLivery(chassis, parts, { width, front, base, low: shape.low, bed, top, height, roofZ: (ft + rt) / 2, roofLength }, cab, face);
-    if (spec.kind === 'patrol') livery(chassis, parts, beacons, { width, length, base, low: shape.low, roof, front, frontTop, drop }, cab, top);
-    if (spec.kind === 'patrol') roof += 0.16;
+    if (spec.armoured) {
+      roof += 0.5;
+      armour(chassis, badges, spec.color, spec.number ?? '10', { width, front, from: -length * 0.06, bottom: base + shape.low * 0.42, top: roof });
+    } else if (spec.kind === 'patrol') {
+      livery(chassis, parts, beacons, { width, length, base, low: shape.low, roof, front, frontTop, drop }, cab, top);
+      if (spec.number) {
+        const number = roofNumber(spec.number, width * 0.66, 1.25);
+        number.position.set(0, roof + 0.05 - top, (ft - 0.5 + rt) / 2);
+        cab.add(number);
+        badges.push(number);
+      }
+      roof += 0.16;
+    }
   }
 
   const wheels: THREE.Mesh[] = [];
@@ -1625,7 +1806,7 @@ export function buildCar(spec: CarSpec): CarModel {
   // A six-sided hub on each wheel: its spin reads from above, and it flies with the wheel.
   const hubGeometry = new THREE.CylinderGeometry(wheelRadius * 0.5, wheelRadius * 0.5, tyreWidth + 0.01, 6);
   hubGeometry.rotateZ(Math.PI / 2);
-  const hubMaterial = ps1Material(HUB);
+  const hubMaterial = ps1Material(HUB, 0.0015);
   if (Number.isNaN(axleFront)) {
     axleFront = length * 0.32;
     axleRear = -length * 0.32;
@@ -1670,7 +1851,7 @@ export function buildCar(spec: CarSpec): CarModel {
   if (windscreen) keep.add(windscreen);
   bake(chassis, keep);
   if (cabin) bake(cabin, keep);
-  const model: CarModel = { root, chassis, body, wheels, length, width, wheelRadius, beacons, roof, parts, windscreen, windows, lights, cabin, dentables, cargo, rider, kind: spec.kind, axleFront, axleRear };
+  const model: CarModel = { root, chassis, body, wheels, length, width, wheelRadius, beacons, roof, parts, windscreen, windows, lights, cabin, dentables, cargo, rider, kind: spec.armoured ? 'van' : spec.kind, seats, axleFront, axleRear };
   mountOfficer(model);
   return model;
 }

@@ -93,6 +93,8 @@ export function atFoot<T extends THREE.Material>(material: T): T {
 /** The ground: greener in the hollows, dry on the tops, red earth where a bank is steep. */
 export function groundMaterial(color: string): THREE.MeshLambertMaterial {
   const material = flatMaterial(color).clone();
+  // Unlike what lies on it: from low down, a hill's far side would paint over the near one.
+  material.depthWrite = true;
   material.onBeforeCompile = (shader) => {
     shader.vertexShader =
       'varying vec3 vLie;\nvarying vec2 vGround;\n' +

@@ -20,6 +20,8 @@ ws.onmessage = (m) => { const d = JSON.parse(m.data); if (d.id) pending.get(d.id
 const send = (method, params = {}) => new Promise((r) => { pending.set(++id, r); ws.send(JSON.stringify({ id, method, params })); });
 const js = async (expression) => { const r = await send('Runtime.evaluate', { expression, returnByValue: true }); if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description); return r.result?.value; };
 await send('Runtime.enable'); await send('Page.enable');
+// SIZE=1024x600: the page at exactly that size, for how the panels fit.
+if (process.env.SIZE) { const [width, height] = process.env.SIZE.split('x').map(Number); await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false }); }
 if (!process.env.SHOT) await send('Page.addScriptToEvaluateOnNewDocument', { source: 'window.requestAnimationFrame = () => 0;' });
 await send('Page.navigate', { url: `http://localhost:${process.env.PORT ?? 5299}/${query}` });
 let out;
@@ -36,5 +38,5 @@ console.log(name, JSON.stringify({ ...out, errors: errors.slice(0, 5) }));
 ws.send(JSON.stringify({ id: ++id, method: 'Browser.close' }));
 await wait(800);
 chrome.kill(); await wait(500);
-try { rmSync(profile, { recursive: true, force: true }); } catch {}
+try { rmSync(profile, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 }); } catch {}
 process.exit(0);

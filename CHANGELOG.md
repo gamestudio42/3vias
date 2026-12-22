@@ -12,6 +12,45 @@ Como o número anda:
 
 ---
 
+## Alfa 0.2.2 (22 de dezembro de 2026)
+
+Assaltos com troca de tiro, policial bom ou mau, gente dentro dos veículos e uma câmera nova para quem anda a pé. Um jogo salvo no alfa 0.2.1 continua normalmente.
+
+**Assaltos**
+- Carro-forte e carga são assaltados na rodovia, no modo livre e na campanha, a partir do 3º dia do segundo ato.
+- Os bandidos se escondem atrás dos carros, recarregam, fogem e se rendem. A viatura livre mais perto vem ajudar.
+- O colete segura tiro no corpo.
+
+**Policial bom ou mau**
+- O que cada policial decide na janela do carro pesa na conduta dele. Dinheiro por fora vai para o bolso, e a corregedoria desconfia.
+- Primeiro vem a advertência, depois a prisão. Dá para voltar atrás: confessar e devolver o dinheiro no PC do posto.
+- Duas missões especiais: a perseguição com helicóptero chega pelo rádio para o bom, e o mau atende o orelhão do posto de combustível.
+
+**A pé**
+- A câmera fica atrás do policial e o mouse vira os dois. F2 troca entre longe e perto.
+- A mira anda pela tela e o tiro vai para onde ela está: pneu, vidro, por cima do muro.
+- Embaixo aparece o que o policial carrega. 7 fuma um cigarro, 8 masca um chiclete.
+
+**Gente nos veículos**
+- Carro, caminhão e ônibus têm motorista e passageiros, vistos pelo vidro.
+- Na batida o cinto faz diferença. O ferido pode ficar preso no banco até alguém tirar.
+- Pessoas mais variadas: mulheres, idosos, barba, óculos e chapéu.
+
+**Acidentes e rádio**
+- Bateu, a PRB vem: sinaliza, socorre, guincha e reabre a pista, na campanha e no modo livre. Os chamados do rádio continuam sendo seus.
+- Se você se ferir, volta ao posto no mesmo turno e o jogo segue.
+- O rádio foi para o canto superior esquerdo, guarda as últimas mensagens e agora tem voz.
+
+**Racha**
+- Escolha modelo e cor do seu carro e do rival, compare os números e a dificuldade: fácil, normal ou difícil.
+- O atendimento da batida não trava mais no meio.
+
+**Acertos**
+- Alguns veículos correm mais, conforme as fichas da época.
+- Os morros não ficam mais com manchas claras vistos de baixo, e a pintura da perua não pisca.
+- Carro vazio ou batido fica de farol apagado.
+- A Ordem do Dia não pede mais para encerrar o expediente quando já é noite.
+
 ## Alfa 0.2.1 (22 de dezembro de 2026)
 
 O jogo ganhou música. Um jogo salvo no alfa 0.2.0 continua normalmente.

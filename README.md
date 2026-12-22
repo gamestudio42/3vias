@@ -25,10 +25,11 @@
   <a href="https://gamestudio42.github.io/3vias/"><img src="docs/screenshots/cover.jpg" alt="The Três Vias title: the yellow 3, the ticket pad and the mountain road" width="800"></a>
 </p>
 
-> **Alpha 0.2.1.** The **campaign** is open with its first two acts: a new sergeant learns the job
+> **Alpha 0.2.2.** The **campaign** is open with its first two acts: a new sergeant learns the job
 > at a finished post, then is promoted to raise one from an empty lot. **Free play** has the post
 > already built, with the patrol car, the highway motorcycle, the civilian pickup and the tow
-> pickup in the yard.
+> pickup in the yard. New: robberies and gunfights on the highway, officers who go straight or
+> crooked, and people inside every vehicle.
 
 ## See the work
 

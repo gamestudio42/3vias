@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { Crops, type CropBlock } from './crops';
 import { passingZones, type Passing } from './markings';
 import type { Range } from './ribbon';
-import { GROUND, buildGround, buildPiece, services, takenAt, type Collider } from './road';
+import { GROUND, buildGround, buildPiece, dipVeil, services, takenAt, type Collider } from './road';
 import { planSigns, type Sign } from './signs';
 import type { Track } from './track';
 
@@ -60,8 +60,12 @@ export class RoadStream {
   /** Keeps the surroundings of a spot built: one piece a call, or all at once (`everything`). */
   update(x: number, z: number, everything = false): void {
     // Snapped to its own grid, so its vertices never crawl.
-    this.ground.position.x = Math.round(x / GROUND) * GROUND;
-    this.ground.position.z = Math.round(z / GROUND) * GROUND;
+    const [gx, gz] = [Math.round(x / GROUND) * GROUND, Math.round(z / GROUND) * GROUND];
+    if (gx !== this.ground.position.x || gz !== this.ground.position.z) {
+      this.ground.position.x = gx;
+      this.ground.position.z = gz;
+      dipVeil(this.ground, this.track);
+    }
     this.clock += 1;
     if (!everything && this.clock % 6 !== 0) return;
     let next: Piece | null = null;
